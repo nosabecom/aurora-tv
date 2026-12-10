@@ -104,6 +104,26 @@
             android:exported="false"
             android:excludeFromRecents="true"
             android:screenOrientation="landscape" />
+
+        <activity
+            android:name=".PinLockActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:screenOrientation="landscape" />
+
+        <!-- ADB-only PIN provisioning and emergency recovery; WRITE_SECURE_SETTINGS keeps ordinary apps out. -->
+        <receiver
+            android:name=".LockControlReceiver"
+            android:exported="true"
+            android:permission="android.permission.WRITE_SECURE_SETTINGS">
+            <intent-filter>
+                <action android:name="com.gathin.tvhome.action.SET_PIN" />
+                <action android:name="com.gathin.tvhome.action.LOCK" />
+                <action android:name="com.gathin.tvhome.action.UNLOCK" />
+                <action android:name="com.gathin.tvhome.action.CLEAR_PIN" />
+            </intent-filter>
+        </receiver>
         <!-- The system input switcher (com.android.tv.action.VIEW_INPUTS), which is what the remote's Input
              button becomes through the TV's Live TV app or InputKeyService. Disabled here and switched on by
              MainActivity only while handle_view_inputs is true (config.xml or a theme), for sets whose stock

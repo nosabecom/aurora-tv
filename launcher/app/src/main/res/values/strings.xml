@@ -148,4 +148,38 @@
     <!-- Cinematic top shelf (cinematic_home): the line under the focused dock app's name; %1$s is when it was
          last opened, e.g. "5 minutes ago" or "yesterday, 9:40 pm". -->
     <string name="last_opened">Last opened %1$s</string>
+
+    <!-- Full-TV PIN lock and Google TV-style keypad. -->
+    <string name="tv_lock">Lock TV</string>
+    <string name="tv_lock_pin">TV lock PIN</string>
+    <string name="tv_lock_pin_state">TV lock PIN: %1$s</string>
+    <string name="tv_lock_pin_set">Set</string>
+    <string name="tv_lock_pin_not_set">Off</string>
+    <string name="tv_lock_on_boot_state">Lock on startup: %1$s</string>
+    <string name="tv_lock_now">Lock TV now</string>
+    <string name="tv_lock_set_pin">Set PIN</string>
+    <string name="tv_lock_change_pin">Change PIN</string>
+    <string name="tv_lock_remove_pin">Remove PIN</string>
+    <string name="tv_lock_random_pin">Generate random PIN</string>
+    <string name="tv_lock_random_pin_message">Your new TV PIN is %1$s. Save it somewhere safe before locking the TV.</string>
+    <string name="tv_lock_use_pin">Use this PIN</string>
+    <string name="tv_lock_pin_saved">TV PIN saved</string>
+    <string name="tv_lock_pin_removed">TV PIN removed</string>
+    <string name="pin_locked_title">TV locked</string>
+    <string name="pin_locked_subtitle">Enter your 4-digit PIN to unlock</string>
+    <string name="pin_create_title">Create TV PIN</string>
+    <string name="pin_create_subtitle">Choose a 4-digit PIN to lock this TV</string>
+    <string name="pin_confirm_title">Confirm PIN</string>
+    <string name="pin_confirm_subtitle">Re-enter your 4-digit PIN to confirm</string>
+    <string name="pin_verify_title">Enter current PIN</string>
+    <string name="pin_verify_subtitle">Enter your current 4-digit PIN to continue</string>
+    <string name="pin_new_title">Create new PIN</string>
+    <string name="pin_new_subtitle">Choose a new 4-digit PIN</string>
+    <string name="pin_wrong">Incorrect PIN · Try again</string>
+    <string name="pin_mismatch">PINs didn\'t match · Try again</string>
+    <string name="pin_cooldown">Too many attempts · Try again in %1$ds</string>
+    <string name="pin_hint_locked">Use the remote arrows and OK, or number keys</string>
+    <string name="pin_hint_cancel">Press Back to cancel</string>
+    <string name="pin_clear">Clear</string>
+    <string name="pin_backspace">Backspace</string>
 </resources>

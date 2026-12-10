@@ -62,6 +62,22 @@ public class InputKeyService extends AccessibilityService {
 
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
+        if (TvLock.isLocked(this)) {
+            if (isInputKey(event.getKeyCode())
+                    || appScancodes.containsKey(event.getScanCode())
+                    || holdAppScancodes.containsKey(event.getScanCode())
+                    || appKeys.containsKey(event.getKeyCode())
+                    || holdAppKeys.containsKey(event.getKeyCode())) {
+                if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                    try {
+                        startActivity(PinLockActivity.lockIntent(this));
+                    } catch (ActivityNotFoundException | SecurityException ignored) {
+                    }
+                }
+                return true;
+            }
+            return false;
+        }
         if (consumeVolumeKeys && VolumeKeys.handle(this, event)) return true;
         // A scancode entry is more specific than any keycode, so it goes first.
         if (RemoteKeys.handle(this, event, appScancodes.get(event.getScanCode()),

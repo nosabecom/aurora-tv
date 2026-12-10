@@ -15,6 +15,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -22,6 +23,12 @@ import java.util.List;
 /** Remote-friendly settings owned by the launcher; system settings stay one row away. */
 public final class LauncherSettingsActivity extends Activity {
     static final String EXTRA_REORDER = "com.gathin.tvhome.extra.REORDER_FROM_SETTINGS";
+    static final String EXTRA_FOCUS_LOCK = "com.gathin.tvhome.extra.FOCUS_LOCK";
+    private static final int REQ_PIN_SETUP = 101;
+    private static final int REQ_PIN_CHANGE = 102;
+    private static final int REQ_PIN_VERIFY_REMOVE = 103;
+    private static final int REQ_PIN_VERIFY_RANDOM = 104;
+    private static final int REQ_PIN_VERIFY_BOOT_OFF = 105;
     private SharedPreferences choices;
     private final TextView[] columnChoices = new TextView[4];
     private final TextView[] rowChoices = new TextView[4];
@@ -30,6 +37,9 @@ public final class LauncherSettingsActivity extends Activity {
     private TextView wallpaperChoice;
     private TextView animationsChoice;
     private TextView advancedChoice;
+    private TextView tvLockPinChoice;
+    private TextView tvLockOnBootChoice;
+    private TextView tvLockNowChoice;
     private TextView followThemeChoice;
     private TextView openOnStartChoice;
     private int columns;
@@ -41,6 +51,11 @@ public final class LauncherSettingsActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (TvLock.applyLockOnBoot(this)) {
+            startActivity(PinLockActivity.lockIntent(this));
+            finish();
+            return;
+        }
         setContentView(R.layout.activity_launcher_settings);
         choices = getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE);
         Config config = Config.load(this);
@@ -128,6 +143,12 @@ public final class LauncherSettingsActivity extends Activity {
             openOnStartChoice.setVisibility(View.VISIBLE);
             openOnStartChoice.setOnClickListener(v -> showOpenOnStartPicker());
         }
+        tvLockPinChoice = findViewById(R.id.tvLockPinChoice);
+        tvLockPinChoice.setOnClickListener(v -> showTvLockMenu());
+        tvLockOnBootChoice = findViewById(R.id.tvLockOnBootChoice);
+        tvLockOnBootChoice.setOnClickListener(v -> toggleLockOnBoot());
+        tvLockNowChoice = findViewById(R.id.tvLockNowChoice);
+        tvLockNowChoice.setOnClickListener(v -> lockTvNow());
         followThemeChoice = findViewById(R.id.followThemeChoice);
         followThemeChoice.setOnClickListener(v -> {
             if (!hasOnTvChoices()) return;
@@ -150,8 +171,112 @@ public final class LauncherSettingsActivity extends Activity {
         findViewById(R.id.tvSettingsChoice).setOnClickListener(v ->
                 open(SystemSettings.intent(this, Settings.ACTION_SETTINGS)));
         refresh();
-        if (config.launcherSettingsButton) reorderChoice.requestFocus();
+        if (getIntent().getBooleanExtra(EXTRA_FOCUS_LOCK, false)) tvLockPinChoice.requestFocus();
+        else if (config.launcherSettingsButton) reorderChoice.requestFocus();
         else columnChoices[Math.max(0, Math.min(columns - 4, 3))].requestFocus();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (TvLock.applyLockOnBoot(this)) {
+            startActivity(PinLockActivity.lockIntent(this));
+            finish();
+            return;
+        }
+        refresh();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK) return;
+        if (requestCode == REQ_PIN_VERIFY_REMOVE) {
+            TvLock.clearPin(this);
+            Toast.makeText(this, R.string.tv_lock_pin_removed, Toast.LENGTH_SHORT).show();
+        } else if (requestCode == REQ_PIN_VERIFY_RANDOM) {
+            showRandomPinDialog();
+        } else if (requestCode == REQ_PIN_VERIFY_BOOT_OFF) {
+            TvLock.setLockOnBoot(this, false);
+        }
+        refresh();
+    }
+
+    private void showTvLockMenu() {
+        if (!TvLock.hasPin(this)) {
+            String[] items = {
+                    getString(R.string.tv_lock_set_pin),
+                    getString(R.string.tv_lock_random_pin)
+            };
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.tv_lock_pin)
+                    .setItems(items, (dialog, which) -> {
+                        if (which == 0) {
+                            startActivityForResult(PinLockActivity.intentForMode(this, PinLockActivity.MODE_SETUP), REQ_PIN_SETUP);
+                        } else {
+                            showRandomPinDialog();
+                        }
+                    })
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show();
+            return;
+        }
+        String[] items = {
+                getString(R.string.tv_lock_change_pin),
+                getString(R.string.tv_lock_random_pin),
+                getString(R.string.tv_lock_remove_pin)
+        };
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.tv_lock_pin)
+                .setItems(items, (dialog, which) -> {
+                    if (which == 0) {
+                        startActivityForResult(PinLockActivity.intentForMode(this, PinLockActivity.MODE_CHANGE), REQ_PIN_CHANGE);
+                    } else if (which == 1) {
+                        startActivityForResult(PinLockActivity.intentForMode(this, PinLockActivity.MODE_VERIFY), REQ_PIN_VERIFY_RANDOM);
+                    } else {
+                        startActivityForResult(PinLockActivity.intentForMode(this, PinLockActivity.MODE_VERIFY), REQ_PIN_VERIFY_REMOVE);
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void showRandomPinDialog() {
+        String pin = TvLock.generateRandomPin(new SecureRandom());
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.tv_lock_random_pin)
+                .setMessage(getString(R.string.tv_lock_random_pin_message, pin))
+                .setPositiveButton(R.string.tv_lock_use_pin, (dialog, which) -> {
+                    TvLock.setPin(this, pin);
+                    Toast.makeText(this, R.string.tv_lock_pin_saved, Toast.LENGTH_SHORT).show();
+                    refresh();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void toggleLockOnBoot() {
+        if (!TvLock.hasPin(this)) {
+            startActivityForResult(PinLockActivity.intentForMode(this, PinLockActivity.MODE_SETUP), REQ_PIN_SETUP);
+            return;
+        }
+        if (TvLock.isLockOnBoot(this)) {
+            startActivityForResult(PinLockActivity.intentForMode(this, PinLockActivity.MODE_VERIFY), REQ_PIN_VERIFY_BOOT_OFF);
+        } else {
+            TvLock.setLockOnBoot(this, true);
+            refresh();
+        }
+    }
+
+    private void lockTvNow() {
+        if (TvLock.hasPin(this)) {
+            TvLock.lock(this);
+            startActivity(PinLockActivity.lockIntent(this));
+            finish();
+        } else {
+            startActivity(PinLockActivity.intentForMode(this, PinLockActivity.MODE_SETUP_AND_LOCK));
+            finish();
+        }
     }
 
     private void reverseRow(TextView[] views) {
@@ -291,6 +416,13 @@ public final class LauncherSettingsActivity extends Activity {
                         : wallpaperCurrent != null ? wallpaperCurrent
                         : getString(R.string.wallpaper_theme_default)));
         openOnStartChoice.setText(getString(R.string.open_on_start_state, openOnStartLabel()));
+        boolean hasPin = TvLock.hasPin(this);
+        tvLockPinChoice.setText(getString(R.string.tv_lock_pin_state,
+                getString(hasPin ? R.string.tv_lock_pin_set : R.string.tv_lock_pin_not_set)));
+        boolean lockOnBoot = TvLock.isLockOnBoot(this);
+        tvLockOnBootChoice.setText(getString(R.string.tv_lock_on_boot_state,
+                getString(lockOnBoot ? R.string.on : R.string.off)));
+        tvLockOnBootChoice.setAlpha(hasPin ? 1f : 0.5f);
         followThemeChoice.setSelected(!hasOnTvChoices());
     }
 

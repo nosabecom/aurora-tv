@@ -59,6 +59,25 @@ routes, preferences or exit-node choice as part of launcher work. Casting troubl
 Rollback restores the exact saved accessibility values to com.gathin.tvhome/.HomeKeyService and starts the
 original MainActivity. Both packages stay installed; no data clear, reinstall or network reset is necessary.
 
+### Full-TV PIN lock provisioning and recovery
+
+The top-bar Lock button, Settings hold menu, and Launcher settings manage the 4-digit TV PIN on the TV
+through the Google TV-style keypad (`PinLockActivity`). Keep personal PINs out of Git. While ADB is
+temporarily enabled during deployment or recovery, `LockControlReceiver` (protected by
+`WRITE_SECURE_SETTINGS`, so only `adb shell` can send it) supports provisioning and emergency unlock:
+
+```powershell
+# Set a 4-digit PIN, enable lock-on-startup, and lock immediately:
+& $adb -P $adbPort -s $tvDevice shell am broadcast -n com.nosabecom.auroratv/com.gathin.tvhome.LockControlReceiver -a com.gathin.tvhome.action.SET_PIN --es pin "<4-digit-pin>" --ez lock_on_boot true --ez lock true
+
+# Lock immediately (when a PIN is already set):
+& $adb -P $adbPort -s $tvDevice shell am broadcast -n com.nosabecom.auroratv/com.gathin.tvhome.LockControlReceiver -a com.gathin.tvhome.action.LOCK
+
+# Emergency unlock or PIN clear over ADB:
+& $adb -P $adbPort -s $tvDevice shell am broadcast -n com.nosabecom.auroratv/com.gathin.tvhome.LockControlReceiver -a com.gathin.tvhome.action.UNLOCK
+& $adb -P $adbPort -s $tvDevice shell am broadcast -n com.nosabecom.auroratv/com.gathin.tvhome.LockControlReceiver -a com.gathin.tvhome.action.CLEAR_PIN
+```
+
 After final physical verification, close USB/network debugging, revoke ADB trust and verify the network ADB
 port is closed from the build host. Preserve private closure evidence. Announce any required normal restart;
 never interrupt someone watching without coordinating an available window.

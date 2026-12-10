@@ -23,10 +23,15 @@ and scheduled photo jobs are removed during this update. No photos or sharing UR
 
 ## Firmware and launch paths
 
-HomeKeyService, InputKeyService and RemoteKeys remain unchanged from the audited upstream.
+HomeKeyService, InputKeyService and RemoteKeys preserve the audited upstream behavior while unlocked,
+including stock_home_redirect=com.google.android.apps.tv.launcherx and key_filter=false. When the
+owner activates the full-TV PIN lock (TvLock + PinLockActivity), HomeKeyService keeps the Google TV-style
+3x4 PIN keypad in front of foreign apps, stock home, inputs, assistant and settings windows while still
+allowing volume and power dialogs. PINs are stored as salted SHA-256 hashes in private SharedPreferences
+with progressive cooldowns, optional lock-on-startup, and an ADB-only WRITE_SECURE_SETTINGS broadcast
+receiver (LockControlReceiver) for private provisioning and emergency recovery. No PIN is committed to Git.
 AppAdapter retains the original tiles, with an inset correction for the stable header viewport.
-Preserve stock_home_redirect=com.google.android.apps.tv.launcherx and key_filter=false. Google TV and
-setupwraith stay enabled; do not change default-HOME priority, assistant, casting, firmware updates,
+Google TV and setupwraith stay enabled; do not change default-HOME priority, assistant, casting, firmware updates,
 streaming apps, Bluetooth, inputs, keyboard, Play Store/Services or Tailscale.
 
 The package is com.nosabecom.auroratv; original com.gathin.tvhome stays installed for rollback. Both initially

@@ -366,6 +366,13 @@
                     android:nextFocusDown="@+id/grid" />
 
                 <TextView
+                    android:id="@+id/btnLock"
+                    style="@style/TopButtonIcon"
+                    android:contentDescription="@string/tv_lock"
+                    android:drawableStart="@drawable/ic_lock_pill"
+                    android:nextFocusDown="@+id/grid" />
+
+                <TextView
                     android:id="@+id/btnSettings"
                     style="@style/TopButton"
                     android:text="@string/settings"

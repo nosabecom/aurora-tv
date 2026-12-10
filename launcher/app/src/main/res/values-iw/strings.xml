@@ -144,4 +144,37 @@
     <string name="race_countdown_hours">%1$d שע׳ %2$d דק׳</string>
     <string name="race_countdown_days">%1$d ימ׳ %2$d שע׳</string>
     <string name="last_opened">פתיחה אחרונה: %1$s</string>
+
+    <string name="tv_lock">נעילת הטלוויזיה</string>
+    <string name="tv_lock_pin">קוד PIN לנעילת הטלוויזיה</string>
+    <string name="tv_lock_pin_state">קוד PIN לנעילת הטלוויזיה: %1$s</string>
+    <string name="tv_lock_pin_set">מוגדר</string>
+    <string name="tv_lock_pin_not_set">כבוי</string>
+    <string name="tv_lock_on_boot_state">נעילה בהפעלה: %1$s</string>
+    <string name="tv_lock_now">נעילת הטלוויזיה עכשיו</string>
+    <string name="tv_lock_set_pin">הגדרת קוד PIN</string>
+    <string name="tv_lock_change_pin">שינוי קוד PIN</string>
+    <string name="tv_lock_remove_pin">הסרת קוד PIN</string>
+    <string name="tv_lock_random_pin">יצירת קוד PIN אקראי</string>
+    <string name="tv_lock_random_pin_message">קוד ה־PIN החדש שלך הוא %1$s. שמרו אותו במקום בטוח לפני נעילת הטלוויזיה.</string>
+    <string name="tv_lock_use_pin">שימוש בקוד זה</string>
+    <string name="tv_lock_pin_saved">קוד ה־PIN נשמר</string>
+    <string name="tv_lock_pin_removed">קוד ה־PIN הוסר</string>
+    <string name="pin_locked_title">הטלוויזיה נעולה</string>
+    <string name="pin_locked_subtitle">הזינו את קוד ה־PIN בן 4 הספרות לביטול הנעילה</string>
+    <string name="pin_create_title">יצירת קוד PIN לטלוויזיה</string>
+    <string name="pin_create_subtitle">בחרו קוד PIN בן 4 ספרות לנעילת הטלוויזיה</string>
+    <string name="pin_confirm_title">אימות קוד PIN</string>
+    <string name="pin_confirm_subtitle">הזינו שוב את קוד ה־PIN בן 4 הספרות לאימות</string>
+    <string name="pin_verify_title">הזנת קוד PIN נוכחי</string>
+    <string name="pin_verify_subtitle">הזינו את קוד ה־PIN הנוכחי בן 4 הספרות כדי להמשיך</string>
+    <string name="pin_new_title">יצירת קוד PIN חדש</string>
+    <string name="pin_new_subtitle">בחרו קוד PIN חדש בן 4 ספרות</string>
+    <string name="pin_wrong">קוד PIN שגוי · נסו שוב</string>
+    <string name="pin_mismatch">הקודים אינם תואמים · נסו שוב</string>
+    <string name="pin_cooldown">יותר מדי ניסיונות · נסו שוב בעוד %1$d שנ׳</string>
+    <string name="pin_hint_locked">השתמשו בחצי השלט ובאישור, או במקשי הספרות</string>
+    <string name="pin_hint_cancel">לחצו חזרה לביטול</string>
+    <string name="pin_clear">ניקוי</string>
+    <string name="pin_backspace">מחיקה</string>
 </resources>

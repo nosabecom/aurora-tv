@@ -14,6 +14,11 @@ public class InputsRequestActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (TvLock.applyLockOnBoot(this)) {
+            startActivity(PinLockActivity.lockIntent(this));
+            finish();
+            return;
+        }
         startActivity(new Intent(this, MainActivity.class)
                 .setAction(MainActivity.ACTION_VIEW_INPUTS)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));

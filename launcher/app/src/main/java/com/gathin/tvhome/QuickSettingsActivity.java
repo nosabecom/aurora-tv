@@ -22,6 +22,11 @@ public final class QuickSettingsActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (TvLock.applyLockOnBoot(this)) {
+            startActivity(PinLockActivity.lockIntent(this));
+            finish();
+            return;
+        }
         setContentView(R.layout.activity_quick_settings);
         findViewById(R.id.scrim).setOnClickListener(v -> finish());
         LinearLayout rows = findViewById(R.id.rows);

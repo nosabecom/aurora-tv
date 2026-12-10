@@ -96,6 +96,7 @@ public class HomeKeyService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
         stopWaitingForUnlock();
         if (gamepads != null) gamepads.stop();
         if (consumeVolumeKeys) VolumeKeys.stop();
@@ -122,13 +123,18 @@ public class HomeKeyService extends AccessibilityService {
                 stockHome.add(ri.activityInfo.name);
             }
         }
-        // home_key_service.xml subscribes to no events, so the redirect asks for window changes only when it is on.
+        // Watch window changes both for stock_home_redirect and to keep the TV locked if another app
+        // (or a remote shortcut button) tries to open while TvLock is active.
         AccessibilityServiceInfo info = getServiceInfo();
-        if (info != null && !stockHome.isEmpty()) {
+        if (info != null) {
             info.eventTypes |= AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
             setServiceInfo(info);
         }
-        if (!stockHome.isEmpty()) probeAtBoot();
+        if (TvLock.applyLockOnBoot(this)) {
+            openLockScreen();
+        } else if (!stockHome.isEmpty()) {
+            probeAtBoot();
+        }
         holdAppKeys = RemoteKeys.parseHoldAppKeys(config.appKeys);
         holdAppScancodes = RemoteKeys.parseHoldAppScancodes(config.appKeys);
         // gamepad_passthrough, off by default. Only with key_filter on: off, the service never filters keys.
@@ -147,6 +153,18 @@ public class HomeKeyService extends AccessibilityService {
 
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
+        if (TvLock.isLocked(this)) {
+            if (isSettingsKey(event) || event.getKeyCode() == KeyEvent.KEYCODE_ALL_APPS
+                    || event.getKeyCode() == KeyEvent.KEYCODE_HOME
+                    || appScancodes.containsKey(event.getScanCode())
+                    || holdAppScancodes.containsKey(event.getScanCode())
+                    || appKeys.containsKey(event.getKeyCode())
+                    || holdAppKeys.containsKey(event.getKeyCode())) {
+                if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) openLockScreen();
+                return true;
+            }
+            return false;
+        }
         if (consumeVolumeKeys && VolumeKeys.handle(this, event)) return true;
         // A scancode entry is more specific than any keycode, so it goes first.
         if (RemoteKeys.handle(this, event, appScancodes.get(event.getScanCode()),
@@ -188,10 +206,34 @@ public class HomeKeyService extends AccessibilityService {
         return super.onUnbind(intent);
     }
 
+    private static final long LOCK_LAUNCH_DEBOUNCE_MS = 150L;
+    private static final long LOCK_RECHECK_DELAY_MS = 350L;
+    private long lastLockLaunchMs;
+    private final Runnable lockRecheck = () -> {
+        if (TvLock.isLocked(this) && !PinLockActivity.isForeground()) openLockScreen();
+    };
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+        if (TvLock.applyLockOnBoot(this)) {
+            CharSequence pkg = event.getPackageName();
+            CharSequence cls = event.getClassName();
+            if (TvLock.shouldBlockWindow(getPackageName(),
+                    pkg == null ? null : pkg.toString(),
+                    cls == null ? null : cls.toString())) {
+                long now = SystemClock.uptimeMillis();
+                if (now - lastLockLaunchMs >= LOCK_LAUNCH_DEBOUNCE_MS) {
+                    lastLockLaunchMs = now;
+                    openLockScreen();
+                }
+                handler.removeCallbacks(lockRecheck);
+                handler.postDelayed(lockRecheck, LOCK_RECHECK_DELAY_MS);
+            }
+            return;
+        }
         // stock_home_redirect: the firmware turned the stock launcher back on and its home screen came up.
-        if (stockHome.isEmpty() || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+        if (stockHome.isEmpty()) return;
         CharSequence cls = event.getClassName();
         if (cls != null && stockHome.contains(cls.toString())) openHome();
     }
@@ -242,6 +284,13 @@ public class HomeKeyService extends AccessibilityService {
     private void openHome() {
         startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(getPackageName())
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
+    }
+
+    private void openLockScreen() {
+        try {
+            startActivity(PinLockActivity.lockIntent(this));
+        } catch (ActivityNotFoundException | SecurityException ignored) {
+        }
     }
 
     @Override

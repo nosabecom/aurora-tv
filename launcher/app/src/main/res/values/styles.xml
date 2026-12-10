@@ -53,4 +53,42 @@
         <item name="android:layout_marginEnd">10dp</item>
         <item name="android:gravity">center</item>
     </style>
+
+    <style name="PinSlot">
+        <item name="android:layout_width">56dp</item>
+        <item name="android:layout_height">66dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:background">@drawable/pin_slot_empty</item>
+        <item name="android:textColor">#FFFFFFFF</item>
+        <item name="android:textSize">28sp</item>
+        <item name="android:fontFamily">@string/font_medium</item>
+        <item name="android:focusable">false</item>
+    </style>
+
+    <style name="PinKey">
+        <item name="android:layout_width">76dp</item>
+        <item name="android:layout_height">76dp</item>
+        <item name="android:layout_margin">7dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:background">@drawable/pin_key_bg</item>
+        <item name="android:textColor">@color/pin_key_text</item>
+        <item name="android:textSize">28sp</item>
+        <item name="android:fontFamily">@string/font_regular</item>
+        <item name="android:focusable">true</item>
+        <item name="android:clickable">true</item>
+        <item name="android:soundEffectsEnabled">true</item>
+    </style>
+
+    <style name="PinActionKey">
+        <item name="android:layout_width">76dp</item>
+        <item name="android:layout_height">76dp</item>
+        <item name="android:layout_margin">7dp</item>
+        <item name="android:padding">25dp</item>
+        <item name="android:scaleType">centerInside</item>
+        <item name="android:background">@drawable/pin_key_bg</item>
+        <item name="android:tint">@color/pin_key_text</item>
+        <item name="android:focusable">true</item>
+        <item name="android:clickable">true</item>
+        <item name="android:soundEffectsEnabled">true</item>
+    </style>
 </resources>
