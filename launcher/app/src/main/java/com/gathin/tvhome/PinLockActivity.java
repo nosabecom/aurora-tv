@@ -10,16 +10,18 @@ import android.os.Looper;
 import android.view.KeyEvent;
 import android.view.SoundEffectConstants;
 import android.view.View;
-import android.view.animation.DecelerateInterpolator;
+import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.lang.ref.WeakReference;
 
 /**
- * Full-screen Google TV-style PIN keypad used both to lock the TV completely and to set, change, or
- * verify the 4-digit PIN. Supports D-pad navigation across a 3x4 circular keypad as well as physical
- * number keys on remotes that carry them.
+ * Full-screen Google TV-style D-pad dial PIN screen designed to prevent shoulder-surfing:
+ * Up/Down moves a pill highlight across the 4 rows (1-2-3, 4-5-6, 7-8-9, 0) while the center circle
+ * displays all three digits of the active row. Pressing Left, OK, or Right immediately enters the
+ * corresponding digit as a masked dot without highlighting which digit in the row was chosen.
  */
 public final class PinLockActivity extends Activity {
 
@@ -35,9 +37,14 @@ public final class PinLockActivity extends Activity {
     private static final int STEP_CREATE = 2;
     private static final int STEP_CONFIRM = 3;
 
-    private static final String BULLET = "\u2022";
+    private static final int COLOR_LINE_ACTIVE = 0xFFFFFFFF;
+    private static final int COLOR_LINE_FILLED = 0xCCFFFFFF;
+    private static final int COLOR_LINE_EMPTY = 0x59FFFFFF;
+    private static final int COLOR_LINE_ERROR = 0xFFFF6B6B;
+    private static final int COLOR_MINI_ACTIVE = 0xFFFFFFFF;
+    private static final int COLOR_MINI_INACTIVE = 0x99FFFFFF;
+
     private static final long SUBMIT_DELAY_MS = 130L;
-    private static final long MASK_DELAY_MS = 220L;
     private static final long ERROR_RESET_MS = 650L;
 
     private static volatile boolean foreground;
@@ -45,36 +52,37 @@ public final class PinLockActivity extends Activity {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final StringBuilder entered = new StringBuilder(TvLock.PIN_LENGTH);
-    private final TextView[] slots = new TextView[TvLock.PIN_LENGTH];
-    private final View[] digitKeys = new View[10];
-    private View keyClear;
-    private View keyBack;
-    private View slotsRow;
+    private final View[] dots = new View[TvLock.PIN_LENGTH];
+    private final View[] lines = new View[TvLock.PIN_LENGTH];
+    private final ViewGroup[] miniRows = new ViewGroup[TvLock.DIAL_ROWS];
+
     private View pinClock;
+    private View slotsRow;
+    private View pinDial;
+    private View miniKeypad;
+    private TextView kickerView;
     private TextView titleView;
     private TextView subtitleView;
     private TextView statusView;
     private TextView hintView;
+    private TextView dialLeft;
+    private TextView dialCenter;
+    private TextView dialRight;
+    private ImageView dialRightBack;
 
     private int mode;
     private int step;
+    private int selectedRow;
     private String pendingPin;
     private boolean animations;
     private boolean reducedMotion;
     private boolean errorShowing;
     private boolean submitting;
     private boolean cooldownActive;
-    private int revealIndex = -1;
-
-    private final Runnable maskReveal = () -> {
-        revealIndex = -1;
-        renderSlots();
-    };
 
     private final Runnable clearError = () -> {
         errorShowing = false;
         entered.setLength(0);
-        revealIndex = -1;
         renderSlots();
     };
 
@@ -86,13 +94,13 @@ public final class PinLockActivity extends Activity {
             long remaining = TvLock.remainingCooldownMs(PinLockActivity.this);
             if (remaining <= 0L) {
                 cooldownActive = false;
-                setKeypadEnabled(true);
+                setDialEnabled(true);
                 statusView.setText("");
                 renderSlots();
                 return;
             }
             cooldownActive = true;
-            setKeypadEnabled(false);
+            setDialEnabled(false);
             int secs = (int) Math.max(1L, (remaining + 999L) / 1000L);
             statusView.setText(getString(R.string.pin_cooldown, secs));
             handler.postDelayed(this, 500L);
@@ -136,37 +144,35 @@ public final class PinLockActivity extends Activity {
         reducedMotion = cfg.reducedMotion;
 
         pinClock = findViewById(R.id.pinClock);
+        kickerView = findViewById(R.id.pinKicker);
         titleView = findViewById(R.id.pinTitle);
         subtitleView = findViewById(R.id.pinSubtitle);
         statusView = findViewById(R.id.pinStatus);
         hintView = findViewById(R.id.pinHint);
         slotsRow = findViewById(R.id.pinSlotsRow);
-        slots[0] = findViewById(R.id.pinSlot0);
-        slots[1] = findViewById(R.id.pinSlot1);
-        slots[2] = findViewById(R.id.pinSlot2);
-        slots[3] = findViewById(R.id.pinSlot3);
+        pinDial = findViewById(R.id.pinDial);
+        miniKeypad = findViewById(R.id.pinMiniKeypad);
+        dialLeft = findViewById(R.id.dialLeft);
+        dialCenter = findViewById(R.id.dialCenter);
+        dialRight = findViewById(R.id.dialRight);
+        dialRightBack = findViewById(R.id.dialRightBack);
 
-        int[] keyIds = {
-                R.id.key0, R.id.key1, R.id.key2, R.id.key3, R.id.key4,
-                R.id.key5, R.id.key6, R.id.key7, R.id.key8, R.id.key9
-        };
-        for (int i = 0; i < keyIds.length; i++) {
-            final char digit = (char) ('0' + i);
-            View key = findViewById(keyIds[i]);
-            digitKeys[i] = key;
-            key.setOnClickListener(v -> appendDigit(digit));
-            attachFocusMotion(key);
-        }
-        keyClear = findViewById(R.id.keyClear);
-        keyClear.setOnClickListener(v -> clearDigits());
-        attachFocusMotion(keyClear);
+        dots[0] = findViewById(R.id.pinDot0);
+        dots[1] = findViewById(R.id.pinDot1);
+        dots[2] = findViewById(R.id.pinDot2);
+        dots[3] = findViewById(R.id.pinDot3);
+        lines[0] = findViewById(R.id.pinLine0);
+        lines[1] = findViewById(R.id.pinLine1);
+        lines[2] = findViewById(R.id.pinLine2);
+        lines[3] = findViewById(R.id.pinLine3);
 
-        keyBack = findViewById(R.id.keyBack);
-        keyBack.setOnClickListener(v -> deleteLastDigit());
-        attachFocusMotion(keyBack);
+        miniRows[0] = findViewById(R.id.miniRow0);
+        miniRows[1] = findViewById(R.id.miniRow1);
+        miniRows[2] = findViewById(R.id.miniRow2);
+        miniRows[3] = findViewById(R.id.miniRow3);
 
         applyMode(getIntent());
-        digitKeys[1].requestFocus();
+        pinDial.requestFocus();
     }
 
     @Override
@@ -210,15 +216,14 @@ public final class PinLockActivity extends Activity {
     }
 
     private void applyMode(Intent intent) {
-        handler.removeCallbacks(maskReveal);
         handler.removeCallbacks(clearError);
         handler.removeCallbacks(submitEntered);
         handler.removeCallbacks(cooldownTick);
         entered.setLength(0);
         pendingPin = null;
+        selectedRow = 0;
         errorShowing = false;
         submitting = false;
-        revealIndex = -1;
 
         mode = intent != null ? intent.getIntExtra(EXTRA_MODE, MODE_LOCK) : MODE_LOCK;
         if (mode == MODE_LOCK && !TvLock.isLocked(this)) {
@@ -238,6 +243,7 @@ public final class PinLockActivity extends Activity {
         hintView.setText(mode == MODE_LOCK ? R.string.pin_hint_locked : R.string.pin_hint_cancel);
         statusView.setText("");
         updatePromptText();
+        renderDial();
         renderSlots();
         syncCooldown();
     }
@@ -245,18 +251,22 @@ public final class PinLockActivity extends Activity {
     private void updatePromptText() {
         switch (step) {
             case STEP_UNLOCK:
+                kickerView.setText(R.string.pin_kicker_enter);
                 titleView.setText(R.string.pin_locked_title);
                 subtitleView.setText(R.string.pin_locked_subtitle);
                 break;
             case STEP_VERIFY_CURRENT:
+                kickerView.setText(R.string.pin_kicker_enter);
                 titleView.setText(R.string.pin_verify_title);
                 subtitleView.setText(R.string.pin_verify_subtitle);
                 break;
             case STEP_CREATE:
+                kickerView.setText(R.string.pin_kicker_create);
                 titleView.setText(mode == MODE_CHANGE ? R.string.pin_new_title : R.string.pin_create_title);
                 subtitleView.setText(mode == MODE_CHANGE ? R.string.pin_new_subtitle : R.string.pin_create_subtitle);
                 break;
             case STEP_CONFIRM:
+                kickerView.setText(R.string.pin_kicker_confirm);
                 titleView.setText(R.string.pin_confirm_title);
                 subtitleView.setText(R.string.pin_confirm_subtitle);
                 break;
@@ -265,14 +275,64 @@ public final class PinLockActivity extends Activity {
         }
     }
 
-    private void attachFocusMotion(View key) {
-        key.setOnFocusChangeListener((v, hasFocus) -> {
-            if (!animations) return;
-            float scale = hasFocus ? 1.09f : 1f;
-            long duration = reducedMotion ? Motion.REDUCED_MS : 130L;
-            v.animate().scaleX(scale).scaleY(scale).setDuration(duration)
-                    .setInterpolator(new DecelerateInterpolator(1.6f)).start();
-        });
+    private void shiftRow(int delta) {
+        if (cooldownActive || submitting) return;
+        selectedRow = TvLock.wrapDialRow(selectedRow, delta);
+        pinDial.playSoundEffect(SoundEffectConstants.CLICK);
+        renderDial();
+    }
+
+    private void selectColumn(int col) {
+        if (cooldownActive || submitting) return;
+        if (TvLock.isDialBackspace(selectedRow, col)) {
+            if (entered.length() > 0) {
+                pulseDial();
+                deleteLastDigit();
+            }
+            return;
+        }
+        char digit = TvLock.dialDigit(selectedRow, col);
+        if (digit == 0) return;
+        pulseDial();
+        appendDigit(digit);
+    }
+
+    /** Subtle whole-disc pulse: gives tactile feedback without revealing which of Left/OK/Right was pressed. */
+    private void pulseDial() {
+        pinDial.playSoundEffect(SoundEffectConstants.CLICK);
+        if (!animations || reducedMotion) return;
+        pinDial.animate().cancel();
+        pinDial.animate().scaleX(0.97f).scaleY(0.97f).setDuration(60L)
+                .withEndAction(() -> pinDial.animate().scaleX(1f).scaleY(1f).setDuration(80L).start())
+                .start();
+    }
+
+    private void renderDial() {
+        char left = TvLock.dialDigit(selectedRow, TvLock.DIAL_COL_LEFT);
+        char center = TvLock.dialDigit(selectedRow, TvLock.DIAL_COL_CENTER);
+        char right = TvLock.dialDigit(selectedRow, TvLock.DIAL_COL_RIGHT);
+
+        dialLeft.setText(left == 0 ? "" : String.valueOf(left));
+        dialCenter.setText(center == 0 ? "" : String.valueOf(center));
+        if (TvLock.isDialBackspace(selectedRow, TvLock.DIAL_COL_RIGHT)) {
+            dialRight.setVisibility(View.GONE);
+            dialRightBack.setVisibility(View.VISIBLE);
+        } else {
+            dialRight.setVisibility(View.VISIBLE);
+            dialRight.setText(right == 0 ? "" : String.valueOf(right));
+            dialRightBack.setVisibility(View.GONE);
+        }
+
+        for (int r = 0; r < TvLock.DIAL_ROWS; r++) {
+            boolean active = r == selectedRow;
+            ViewGroup row = miniRows[r];
+            row.setBackgroundResource(active ? R.drawable.pin_row_pill : 0);
+            int color = active ? COLOR_MINI_ACTIVE : COLOR_MINI_INACTIVE;
+            for (int c = 0; c < row.getChildCount(); c++) {
+                View child = row.getChildAt(c);
+                if (child instanceof TextView) ((TextView) child).setTextColor(color);
+            }
+        }
     }
 
     private void appendDigit(char digit) {
@@ -284,11 +344,8 @@ public final class PinLockActivity extends Activity {
         }
         if (entered.length() >= TvLock.PIN_LENGTH) return;
         entered.append(digit);
-        revealIndex = entered.length() - 1;
         statusView.setText("");
         renderSlots();
-        handler.removeCallbacks(maskReveal);
-        handler.postDelayed(maskReveal, MASK_DELAY_MS);
         if (entered.length() == TvLock.PIN_LENGTH) {
             submitting = true;
             handler.removeCallbacks(submitEntered);
@@ -299,24 +356,15 @@ public final class PinLockActivity extends Activity {
     private void deleteLastDigit() {
         if (cooldownActive || submitting) return;
         if (errorShowing) {
-            clearDigits();
+            handler.removeCallbacks(clearError);
+            errorShowing = false;
+            entered.setLength(0);
+            statusView.setText("");
+            renderSlots();
             return;
         }
         if (entered.length() == 0) return;
-        handler.removeCallbacks(maskReveal);
         entered.deleteCharAt(entered.length() - 1);
-        revealIndex = -1;
-        statusView.setText("");
-        renderSlots();
-    }
-
-    private void clearDigits() {
-        if (cooldownActive || submitting) return;
-        handler.removeCallbacks(maskReveal);
-        handler.removeCallbacks(clearError);
-        errorShowing = false;
-        entered.setLength(0);
-        revealIndex = -1;
         statusView.setText("");
         renderSlots();
     }
@@ -325,7 +373,8 @@ public final class PinLockActivity extends Activity {
         submitting = false;
         String code = entered.toString();
         if (!TvLock.isValidPin(code)) {
-            clearDigits();
+            entered.setLength(0);
+            renderSlots();
             return;
         }
         if (step == STEP_UNLOCK) {
@@ -353,9 +402,10 @@ public final class PinLockActivity extends Activity {
                 } else {
                     step = STEP_CREATE;
                     entered.setLength(0);
-                    revealIndex = -1;
+                    selectedRow = 0;
                     statusView.setText("");
                     updatePromptText();
+                    renderDial();
                     renderSlots();
                 }
             } else if (result == TvLock.VerifyResult.COOLDOWN) {
@@ -370,9 +420,10 @@ public final class PinLockActivity extends Activity {
             pendingPin = code;
             step = STEP_CONFIRM;
             entered.setLength(0);
-            revealIndex = -1;
+            selectedRow = 0;
             statusView.setText("");
             updatePromptText();
+            renderDial();
             renderSlots();
             return;
         }
@@ -380,7 +431,9 @@ public final class PinLockActivity extends Activity {
             if (!code.equals(pendingPin)) {
                 pendingPin = null;
                 step = STEP_CREATE;
+                selectedRow = 0;
                 updatePromptText();
+                renderDial();
                 showError(getString(R.string.pin_mismatch));
                 return;
             }
@@ -391,7 +444,6 @@ public final class PinLockActivity extends Activity {
                 applyMode(lockIntent(this));
                 foreground = true;
                 activeLock = new WeakReference<>(this);
-                digitKeys[1].requestFocus();
                 return;
             }
             setResult(RESULT_OK);
@@ -400,10 +452,8 @@ public final class PinLockActivity extends Activity {
     }
 
     private void showError(String message) {
-        handler.removeCallbacks(maskReveal);
         handler.removeCallbacks(clearError);
         errorShowing = true;
-        revealIndex = -1;
         if (message != null) statusView.setText(message);
         renderSlots();
         if (animations && !reducedMotion) {
@@ -419,19 +469,16 @@ public final class PinLockActivity extends Activity {
     private void renderSlots() {
         int len = entered.length();
         for (int i = 0; i < TvLock.PIN_LENGTH; i++) {
-            TextView slot = slots[i];
+            boolean filled = i < len;
+            dots[i].setVisibility(filled ? View.VISIBLE : View.INVISIBLE);
             if (errorShowing) {
-                slot.setBackgroundResource(R.drawable.pin_slot_error);
-                slot.setText(i < len ? BULLET : "");
-            } else if (i < len) {
-                slot.setBackgroundResource(R.drawable.pin_slot_filled);
-                slot.setText(i == revealIndex ? String.valueOf(entered.charAt(i)) : BULLET);
+                lines[i].setBackgroundColor(COLOR_LINE_ERROR);
+            } else if (filled) {
+                lines[i].setBackgroundColor(COLOR_LINE_FILLED);
             } else if (i == len && !cooldownActive) {
-                slot.setBackgroundResource(R.drawable.pin_slot_active);
-                slot.setText("");
+                lines[i].setBackgroundColor(COLOR_LINE_ACTIVE);
             } else {
-                slot.setBackgroundResource(R.drawable.pin_slot_empty);
-                slot.setText("");
+                lines[i].setBackgroundColor(COLOR_LINE_EMPTY);
             }
         }
     }
@@ -443,28 +490,14 @@ public final class PinLockActivity extends Activity {
             cooldownTick.run();
         } else {
             cooldownActive = false;
-            setKeypadEnabled(true);
+            setDialEnabled(true);
         }
     }
 
-    private void setKeypadEnabled(boolean enabled) {
+    private void setDialEnabled(boolean enabled) {
         float alpha = enabled ? 1f : 0.35f;
-        for (View key : digitKeys) {
-            key.setAlpha(alpha);
-        }
-        keyClear.setAlpha(alpha);
-        keyBack.setAlpha(alpha);
-    }
-
-    private void pulseKey(View key) {
-        key.playSoundEffect(SoundEffectConstants.CLICK);
-        if (!animations || reducedMotion) return;
-        key.animate().scaleX(1.14f).scaleY(1.14f).setDuration(80L)
-                .withEndAction(() -> key.animate()
-                        .scaleX(key.hasFocus() ? 1.09f : 1f)
-                        .scaleY(key.hasFocus() ? 1.09f : 1f)
-                        .setDuration(100L).start())
-                .start();
+        pinDial.setAlpha(alpha);
+        miniKeypad.setAlpha(alpha);
     }
 
     private int digitFromKeyCode(int keyCode) {
@@ -487,31 +520,62 @@ public final class PinLockActivity extends Activity {
             return super.dispatchKeyEvent(event);
         }
 
+        boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        boolean firstDown = down && event.getRepeatCount() == 0;
+
+        // Google TV D-pad dial navigation: Up/Down moves row, Left/OK/Right enters without spotlighting the digit.
+        if (code == KeyEvent.KEYCODE_DPAD_UP) {
+            if (down) shiftRow(-1);
+            return true;
+        }
+        if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
+            if (down) shiftRow(1);
+            return true;
+        }
+        if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
+            if (firstDown) selectColumn(TvLock.DIAL_COL_LEFT);
+            return true;
+        }
+        if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                || code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+            if (firstDown) selectColumn(TvLock.DIAL_COL_CENTER);
+            return true;
+        }
+        if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            if (firstDown) selectColumn(TvLock.DIAL_COL_RIGHT);
+            return true;
+        }
+
         // Physical number keys and backspace on remotes that have them.
         int digit = digitFromKeyCode(code);
         if (digit >= 0) {
-            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
-                pulseKey(digitKeys[digit]);
+            if (firstDown) {
+                pulseDial();
                 appendDigit((char) ('0' + digit));
             }
             return true;
         }
         if (code == KeyEvent.KEYCODE_DEL) {
-            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
-                pulseKey(keyBack);
+            if (firstDown) {
+                pulseDial();
                 deleteLastDigit();
             }
             return true;
         }
 
-        if (mode == MODE_LOCK) {
-            if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) {
-                if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled() && entered.length() > 0) {
-                    pulseKey(keyBack);
+        if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) {
+            if (firstDown) {
+                if (entered.length() > 0) {
+                    pulseDial();
                     deleteLastDigit();
+                } else if (mode != MODE_LOCK) {
+                    onBackPressed();
                 }
-                return true;
             }
+            return true;
+        }
+
+        if (mode == MODE_LOCK) {
             // Swallow shortcut/escape keys while locked so the lock screen cannot be bypassed.
             if (code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_SEARCH
                     || code == KeyEvent.KEYCODE_ASSIST || code == KeyEvent.KEYCODE_VOICE_ASSIST
@@ -534,9 +598,10 @@ public final class PinLockActivity extends Activity {
             pendingPin = null;
             step = STEP_CREATE;
             entered.setLength(0);
-            revealIndex = -1;
+            selectedRow = 0;
             statusView.setText("");
             updatePromptText();
+            renderDial();
             renderSlots();
             return;
         }

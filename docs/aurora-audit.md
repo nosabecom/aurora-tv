@@ -26,7 +26,7 @@ and scheduled photo jobs are removed during this update. No photos or sharing UR
 HomeKeyService, InputKeyService and RemoteKeys preserve the audited upstream behavior while unlocked,
 including stock_home_redirect=com.google.android.apps.tv.launcherx and key_filter=false. When the
 owner activates the full-TV PIN lock (TvLock + PinLockActivity), HomeKeyService keeps the Google TV-style
-3x4 PIN keypad in front of foreign apps, stock home, inputs, assistant and settings windows while still
+D-pad dial PIN screen (row-wheel + Left/OK/Right anti-shoulder-surfing entry) in front of foreign apps, stock home, inputs, assistant and settings windows while still
 allowing volume and power dialogs. PINs are stored as salted SHA-256 hashes in private SharedPreferences
 with progressive cooldowns, optional lock-on-startup, and an ADB-only WRITE_SECURE_SETTINGS broadcast
 receiver (LockControlReceiver) for private provisioning and emergency recovery. No PIN is committed to Git.

@@ -4,10 +4,12 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/pin_backdrop"
+    android:focusable="true"
+    android:focusableInTouchMode="true"
     android:clipChildren="false"
     android:clipToPadding="false">
 
-    <!-- Subtle clock at the top left while locked, matching Aurora TV's header typography. -->
+    <!-- Subtle clock at top left while locked. -->
     <TextClock
         android:id="@+id/pinClock"
         android:layout_width="wrap_content"
@@ -23,37 +25,34 @@
         android:letterSpacing="0.02"
         android:importantForAccessibility="no" />
 
+    <!-- Main 3-column Google TV D-pad PIN layout: title left, underline slots + circular dial center, row legend right. -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:gravity="center"
+        android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="88dp"
-        android:paddingEnd="88dp"
-        android:paddingTop="48dp"
-        android:paddingBottom="48dp"
+        android:paddingStart="64dp"
+        android:paddingEnd="64dp"
         android:clipChildren="false"
         android:clipToPadding="false">
 
-        <!-- Left side: Google TV-style lock badge, prompt, 4 PIN boxes and inline feedback. -->
+        <!-- Left column: lock badge, title, subtitle. -->
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:gravity="start|center_vertical"
             android:orientation="vertical"
-            android:paddingEnd="56dp"
-            android:clipChildren="false"
-            android:clipToPadding="false">
+            android:paddingEnd="24dp">
 
             <FrameLayout
-                android:layout_width="56dp"
-                android:layout_height="56dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:background="@drawable/pin_lock_badge">
 
                 <ImageView
-                    android:layout_width="26dp"
-                    android:layout_height="26dp"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
                     android:layout_gravity="center"
                     android:src="@drawable/ic_lock"
                     android:importantForAccessibility="no" />
@@ -63,9 +62,9 @@
                 android:id="@+id/pinTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="22dp"
+                android:layout_marginTop="18dp"
                 android:textColor="#FFFFFFFF"
-                android:textSize="38sp"
+                android:textSize="34sp"
                 android:fontFamily="@string/font_light"
                 android:letterSpacing="-0.02"
                 android:includeFontPadding="false" />
@@ -75,211 +74,280 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:textColor="#B3FFFFFF"
-                android:textSize="16sp"
+                android:textColor="#A6FFFFFF"
+                android:textSize="15sp"
                 android:fontFamily="@string/font_regular" />
+        </LinearLayout>
+
+        <!-- Center column: uppercase kicker, 4 underline slots, and Google TV circular D-pad dial. -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:clipChildren="false"
+            android:clipToPadding="false">
+
+            <TextView
+                android:id="@+id/pinKicker"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/pin_kicker_enter"
+                android:textColor="#D9FFFFFF"
+                android:textSize="13sp"
+                android:fontFamily="@string/font_medium"
+                android:letterSpacing="0.12"
+                android:textAllCaps="true" />
 
             <LinearLayout
                 android:id="@+id/pinSlotsRow"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="34dp"
+                android:layout_marginTop="24dp"
                 android:orientation="horizontal"
                 android:clipChildren="false"
                 android:clipToPadding="false">
 
-                <TextView
-                    android:id="@+id/pinSlot0"
-                    style="@style/PinSlot"
-                    android:layout_marginEnd="14dp" />
+                <LinearLayout
+                    android:layout_width="46dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="14dp"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical">
 
-                <TextView
-                    android:id="@+id/pinSlot1"
-                    style="@style/PinSlot"
-                    android:layout_marginEnd="14dp" />
+                    <View
+                        android:id="@+id/pinDot0"
+                        android:layout_width="12dp"
+                        android:layout_height="12dp"
+                        android:background="@drawable/pin_dot"
+                        android:visibility="invisible" />
 
-                <TextView
-                    android:id="@+id/pinSlot2"
-                    style="@style/PinSlot"
-                    android:layout_marginEnd="14dp" />
+                    <View
+                        android:id="@+id/pinLine0"
+                        android:layout_width="match_parent"
+                        android:layout_height="2.5dp"
+                        android:layout_marginTop="10dp"
+                        android:background="#FFFFFFFF" />
+                </LinearLayout>
 
-                <TextView
-                    android:id="@+id/pinSlot3"
-                    style="@style/PinSlot" />
+                <LinearLayout
+                    android:layout_width="46dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="14dp"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical">
+
+                    <View
+                        android:id="@+id/pinDot1"
+                        android:layout_width="12dp"
+                        android:layout_height="12dp"
+                        android:background="@drawable/pin_dot"
+                        android:visibility="invisible" />
+
+                    <View
+                        android:id="@+id/pinLine1"
+                        android:layout_width="match_parent"
+                        android:layout_height="2.5dp"
+                        android:layout_marginTop="10dp"
+                        android:background="#59FFFFFF" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="46dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="14dp"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical">
+
+                    <View
+                        android:id="@+id/pinDot2"
+                        android:layout_width="12dp"
+                        android:layout_height="12dp"
+                        android:background="@drawable/pin_dot"
+                        android:visibility="invisible" />
+
+                    <View
+                        android:id="@+id/pinLine2"
+                        android:layout_width="match_parent"
+                        android:layout_height="2.5dp"
+                        android:layout_marginTop="10dp"
+                        android:background="#59FFFFFF" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="46dp"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical">
+
+                    <View
+                        android:id="@+id/pinDot3"
+                        android:layout_width="12dp"
+                        android:layout_height="12dp"
+                        android:background="@drawable/pin_dot"
+                        android:visibility="invisible" />
+
+                    <View
+                        android:id="@+id/pinLine3"
+                        android:layout_width="match_parent"
+                        android:layout_height="2.5dp"
+                        android:layout_marginTop="10dp"
+                        android:background="#59FFFFFF" />
+                </LinearLayout>
             </LinearLayout>
 
             <TextView
                 android:id="@+id/pinStatus"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
-                android:minHeight="24dp"
+                android:layout_marginTop="12dp"
+                android:minHeight="22dp"
                 android:textColor="#FFFF7B7B"
-                android:textSize="15sp"
+                android:textSize="14sp"
                 android:fontFamily="@string/font_medium" />
 
-            <TextView
-                android:id="@+id/pinHint"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="20dp"
-                android:textColor="#66FFFFFF"
-                android:textSize="13sp"
-                android:fontFamily="@string/font_regular" />
+            <!-- Google TV circular D-pad dial: Up/Down switches row, Left/OK/Right enters without spotlighting which digit was chosen. -->
+            <FrameLayout
+                android:id="@+id/pinDial"
+                android:layout_width="248dp"
+                android:layout_height="248dp"
+                android:layout_marginTop="18dp"
+                android:background="@drawable/pin_dial_bg"
+                android:focusable="true"
+                android:clickable="true"
+                android:soundEffectsEnabled="true">
+
+                <ImageView
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:layout_gravity="top|center_horizontal"
+                    android:layout_marginTop="24dp"
+                    android:src="@drawable/ic_pin_arrow_up"
+                    android:importantForAccessibility="no" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="18dp"
+                    android:paddingEnd="18dp">
+
+                    <TextView
+                        android:id="@+id/dialLeft"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:text="1"
+                        android:textColor="#FF12161F"
+                        android:textSize="34sp"
+                        android:fontFamily="@string/font_regular" />
+
+                    <TextView
+                        android:id="@+id/dialCenter"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:text="2"
+                        android:textColor="#FF12161F"
+                        android:textSize="34sp"
+                        android:fontFamily="@string/font_regular" />
+
+                    <FrameLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1">
+
+                        <TextView
+                            android:id="@+id/dialRight"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center"
+                            android:text="3"
+                            android:textColor="#FF12161F"
+                            android:textSize="34sp"
+                            android:fontFamily="@string/font_regular" />
+
+                        <ImageView
+                            android:id="@+id/dialRightBack"
+                            android:layout_width="24dp"
+                            android:layout_height="24dp"
+                            android:layout_gravity="center"
+                            android:src="@drawable/ic_pin_backspace"
+                            android:tint="#FF1A202C"
+                            android:contentDescription="@string/pin_backspace"
+                            android:visibility="gone" />
+                    </FrameLayout>
+                </LinearLayout>
+
+                <ImageView
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:layout_gravity="bottom|center_horizontal"
+                    android:layout_marginBottom="24dp"
+                    android:src="@drawable/ic_pin_arrow_down"
+                    android:importantForAccessibility="no" />
+            </FrameLayout>
         </LinearLayout>
 
-        <!-- Right side: Google TV 3x4 circular D-pad keypad. -->
+        <!-- Right column: 4-row mini-keypad indicator with pill outline around the active row. -->
         <LinearLayout
-            android:id="@+id/pinKeypad"
-            android:layout_width="wrap_content"
+            android:id="@+id/pinMiniKeypad"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:background="@drawable/pin_pad_bg"
+            android:layout_weight="1"
+            android:gravity="center_horizontal"
             android:orientation="vertical"
-            android:padding="22dp"
-            android:clipChildren="false"
-            android:clipToPadding="false">
+            android:paddingStart="36dp"
+            android:paddingTop="72dp">
 
             <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:clipChildren="false"
-                android:clipToPadding="false">
+                android:id="@+id/miniRow0"
+                style="@style/PinMiniRow"
+                android:background="@drawable/pin_row_pill">
 
-                <TextView
-                    android:id="@+id/key1"
-                    style="@style/PinKey"
-                    android:text="1"
-                    android:nextFocusUp="@+id/key1"
-                    android:nextFocusLeft="@+id/key1"
-                    android:nextFocusRight="@+id/key2"
-                    android:nextFocusDown="@+id/key4" />
-
-                <TextView
-                    android:id="@+id/key2"
-                    style="@style/PinKey"
-                    android:text="2"
-                    android:nextFocusUp="@+id/key2"
-                    android:nextFocusLeft="@+id/key1"
-                    android:nextFocusRight="@+id/key3"
-                    android:nextFocusDown="@+id/key5" />
-
-                <TextView
-                    android:id="@+id/key3"
-                    style="@style/PinKey"
-                    android:text="3"
-                    android:nextFocusUp="@+id/key3"
-                    android:nextFocusLeft="@+id/key2"
-                    android:nextFocusRight="@+id/key3"
-                    android:nextFocusDown="@+id/key6" />
+                <TextView style="@style/PinMiniDigit" android:text="1" />
+                <TextView style="@style/PinMiniDigit" android:text="2" />
+                <TextView style="@style/PinMiniDigit" android:text="3" />
             </LinearLayout>
 
             <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:clipChildren="false"
-                android:clipToPadding="false">
+                android:id="@+id/miniRow1"
+                style="@style/PinMiniRow">
 
-                <TextView
-                    android:id="@+id/key4"
-                    style="@style/PinKey"
-                    android:text="4"
-                    android:nextFocusUp="@+id/key1"
-                    android:nextFocusLeft="@+id/key4"
-                    android:nextFocusRight="@+id/key5"
-                    android:nextFocusDown="@+id/key7" />
-
-                <TextView
-                    android:id="@+id/key5"
-                    style="@style/PinKey"
-                    android:text="5"
-                    android:nextFocusUp="@+id/key2"
-                    android:nextFocusLeft="@+id/key4"
-                    android:nextFocusRight="@+id/key6"
-                    android:nextFocusDown="@+id/key8" />
-
-                <TextView
-                    android:id="@+id/key6"
-                    style="@style/PinKey"
-                    android:text="6"
-                    android:nextFocusUp="@+id/key3"
-                    android:nextFocusLeft="@+id/key5"
-                    android:nextFocusRight="@+id/key6"
-                    android:nextFocusDown="@+id/key9" />
+                <TextView style="@style/PinMiniDigit" android:text="4" />
+                <TextView style="@style/PinMiniDigit" android:text="5" />
+                <TextView style="@style/PinMiniDigit" android:text="6" />
             </LinearLayout>
 
             <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:clipChildren="false"
-                android:clipToPadding="false">
+                android:id="@+id/miniRow2"
+                style="@style/PinMiniRow">
 
-                <TextView
-                    android:id="@+id/key7"
-                    style="@style/PinKey"
-                    android:text="7"
-                    android:nextFocusUp="@+id/key4"
-                    android:nextFocusLeft="@+id/key7"
-                    android:nextFocusRight="@+id/key8"
-                    android:nextFocusDown="@+id/keyClear" />
-
-                <TextView
-                    android:id="@+id/key8"
-                    style="@style/PinKey"
-                    android:text="8"
-                    android:nextFocusUp="@+id/key5"
-                    android:nextFocusLeft="@+id/key7"
-                    android:nextFocusRight="@+id/key9"
-                    android:nextFocusDown="@+id/key0" />
-
-                <TextView
-                    android:id="@+id/key9"
-                    style="@style/PinKey"
-                    android:text="9"
-                    android:nextFocusUp="@+id/key6"
-                    android:nextFocusLeft="@+id/key8"
-                    android:nextFocusRight="@+id/key9"
-                    android:nextFocusDown="@+id/keyBack" />
+                <TextView style="@style/PinMiniDigit" android:text="7" />
+                <TextView style="@style/PinMiniDigit" android:text="8" />
+                <TextView style="@style/PinMiniDigit" android:text="9" />
             </LinearLayout>
 
             <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:clipChildren="false"
-                android:clipToPadding="false">
+                android:id="@+id/miniRow3"
+                style="@style/PinMiniRow">
 
-                <ImageView
-                    android:id="@+id/keyClear"
-                    style="@style/PinActionKey"
-                    android:src="@drawable/ic_pin_clear"
-                    android:contentDescription="@string/pin_clear"
-                    android:nextFocusUp="@+id/key7"
-                    android:nextFocusLeft="@+id/keyClear"
-                    android:nextFocusRight="@+id/key0"
-                    android:nextFocusDown="@+id/keyClear" />
-
-                <TextView
-                    android:id="@+id/key0"
-                    style="@style/PinKey"
-                    android:text="0"
-                    android:nextFocusUp="@+id/key8"
-                    android:nextFocusLeft="@+id/keyClear"
-                    android:nextFocusRight="@+id/keyBack"
-                    android:nextFocusDown="@+id/key0" />
-
-                <ImageView
-                    android:id="@+id/keyBack"
-                    style="@style/PinActionKey"
-                    android:src="@drawable/ic_pin_backspace"
-                    android:contentDescription="@string/pin_backspace"
-                    android:nextFocusUp="@+id/key9"
-                    android:nextFocusLeft="@+id/key0"
-                    android:nextFocusRight="@+id/keyBack"
-                    android:nextFocusDown="@+id/keyBack" />
+                <TextView style="@style/PinMiniDigit" android:text="0" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/pinHint"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="24dp"
+        android:textColor="#66FFFFFF"
+        android:textSize="12sp"
+        android:fontFamily="@string/font_regular" />
 </FrameLayout>

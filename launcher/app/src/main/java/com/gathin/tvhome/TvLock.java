@@ -22,6 +22,10 @@ import java.util.Random;
 final class TvLock {
     static final int PIN_LENGTH = 4;
     static final int MAX_ATTEMPTS = 5;
+    static final int DIAL_ROWS = 4;
+    static final int DIAL_COL_LEFT = 0;
+    static final int DIAL_COL_CENTER = 1;
+    static final int DIAL_COL_RIGHT = 2;
     static final long BASE_COOLDOWN_MS = 30_000L;
     static final long MAX_COOLDOWN_MS = 300_000L;
 
@@ -155,6 +159,28 @@ final class TvLock {
             }
         }
         return true;
+    }
+
+    static int wrapDialRow(int row, int delta) {
+        int r = (row + delta) % DIAL_ROWS;
+        return r < 0 ? r + DIAL_ROWS : r;
+    }
+
+    /**
+     * Digit mapped to a position on the Google TV D-pad dial:
+     * row 0 = 1/2/3, row 1 = 4/5/6, row 2 = 7/8/9, row 3 = _/0/_.
+     * Returns {@code 0} (NUL) when that direction has no digit on the current row.
+     */
+    static char dialDigit(int row, int col) {
+        if (row >= 0 && row <= 2 && col >= DIAL_COL_LEFT && col <= DIAL_COL_RIGHT) {
+            return (char) ('1' + row * 3 + col);
+        }
+        if (row == 3 && col == DIAL_COL_CENTER) return '0';
+        return 0;
+    }
+
+    static boolean isDialBackspace(int row, int col) {
+        return row == 3 && col == DIAL_COL_RIGHT;
     }
 
     static String toHex(byte[] bytes) {

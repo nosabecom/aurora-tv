@@ -178,8 +178,10 @@
     <string name="pin_wrong">Incorrect PIN · Try again</string>
     <string name="pin_mismatch">PINs didn\'t match · Try again</string>
     <string name="pin_cooldown">Too many attempts · Try again in %1$ds</string>
-    <string name="pin_hint_locked">Use the remote arrows and OK, or number keys</string>
-    <string name="pin_hint_cancel">Press Back to cancel</string>
-    <string name="pin_clear">Clear</string>
+    <string name="pin_hint_locked">Up/Down changes row · Left/OK/Right enters · Back erases</string>
+    <string name="pin_hint_cancel">Up/Down changes row · Left/OK/Right enters · Back erases or cancels</string>
+    <string name="pin_kicker_enter">ENTER PIN</string>
+    <string name="pin_kicker_create">CREATE PIN</string>
+    <string name="pin_kicker_confirm">CONFIRM PIN</string>
     <string name="pin_backspace">Backspace</string>
 </resources>

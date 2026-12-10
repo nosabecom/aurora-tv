@@ -119,4 +119,28 @@ public class TvLockTest {
         assertTrue(TvLock.shouldBlockWindow(own, "com.gathin.tvhome", "com.gathin.tvhome.MainActivity"));
         assertTrue(TvLock.shouldBlockWindow(own, "com.android.systemui", "com.android.systemui.recents.RecentsActivity"));
     }
+
+    @Test public void dialRowsWrapAndMapDigitsCorrectly() {
+        assertEquals(3, TvLock.wrapDialRow(0, -1));
+        assertEquals(1, TvLock.wrapDialRow(0, 1));
+        assertEquals(0, TvLock.wrapDialRow(3, 1));
+        assertEquals(2, TvLock.wrapDialRow(3, -1));
+
+        assertEquals('1', TvLock.dialDigit(0, TvLock.DIAL_COL_LEFT));
+        assertEquals('2', TvLock.dialDigit(0, TvLock.DIAL_COL_CENTER));
+        assertEquals('3', TvLock.dialDigit(0, TvLock.DIAL_COL_RIGHT));
+        assertEquals('4', TvLock.dialDigit(1, TvLock.DIAL_COL_LEFT));
+        assertEquals('5', TvLock.dialDigit(1, TvLock.DIAL_COL_CENTER));
+        assertEquals('6', TvLock.dialDigit(1, TvLock.DIAL_COL_RIGHT));
+        assertEquals('7', TvLock.dialDigit(2, TvLock.DIAL_COL_LEFT));
+        assertEquals('8', TvLock.dialDigit(2, TvLock.DIAL_COL_CENTER));
+        assertEquals('9', TvLock.dialDigit(2, TvLock.DIAL_COL_RIGHT));
+        assertEquals(0, TvLock.dialDigit(3, TvLock.DIAL_COL_LEFT));
+        assertEquals('0', TvLock.dialDigit(3, TvLock.DIAL_COL_CENTER));
+        assertEquals(0, TvLock.dialDigit(3, TvLock.DIAL_COL_RIGHT));
+
+        assertTrue(TvLock.isDialBackspace(3, TvLock.DIAL_COL_RIGHT));
+        assertFalse(TvLock.isDialBackspace(3, TvLock.DIAL_COL_CENTER));
+        assertFalse(TvLock.isDialBackspace(0, TvLock.DIAL_COL_RIGHT));
+    }
 }

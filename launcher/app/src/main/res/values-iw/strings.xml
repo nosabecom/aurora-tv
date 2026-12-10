@@ -173,8 +173,10 @@
     <string name="pin_wrong">קוד PIN שגוי · נסו שוב</string>
     <string name="pin_mismatch">הקודים אינם תואמים · נסו שוב</string>
     <string name="pin_cooldown">יותר מדי ניסיונות · נסו שוב בעוד %1$d שנ׳</string>
-    <string name="pin_hint_locked">השתמשו בחצי השלט ובאישור, או במקשי הספרות</string>
-    <string name="pin_hint_cancel">לחצו חזרה לביטול</string>
-    <string name="pin_clear">ניקוי</string>
+    <string name="pin_hint_locked">למעלה/למטה לשינוי שורה · שמאלה/אישור/ימינה להזנה · חזרה למחיקה</string>
+    <string name="pin_hint_cancel">למעלה/למטה לשינוי שורה · שמאלה/אישור/ימינה להזנה · חזרה למחיקה או ביטול</string>
+    <string name="pin_kicker_enter">הזינו קוד PIN</string>
+    <string name="pin_kicker_create">יצירת קוד PIN</string>
+    <string name="pin_kicker_confirm">אימות קוד PIN</string>
     <string name="pin_backspace">מחיקה</string>
 </resources>
