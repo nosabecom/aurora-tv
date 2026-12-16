@@ -66,8 +66,9 @@ startup, inactivity auto-lock (Off / 15m / 30m / 1h / 2h / 3h), screensaver whil
 delay, and screensaver style directly on the TV through the Google TV-style dial (`PinLockActivity`) and
 `LauncherSettingsActivity`. Keep personal PINs out of Git. `deploy/config.json` enables
 `restore_key_services: true` (grant `WRITE_SECURE_SETTINGS` during deployment so `ServiceRepair` can
-re-enable `HomeKeyService` after a force stop) plus `home_idle_clock_minutes: 5` and
-`clock_wallpaper: true`. While ADB is temporarily enabled during deployment or recovery,
+re-enable `HomeKeyService` after a force stop), while locked-mode screensaver launches the TV's regular
+Google TV Ambient Mode screensaver via `com.android.systemui.Somnambulator` (falling back to Aurora's
+clock screensaver only where unavailable). While ADB is temporarily enabled during deployment or recovery,
 `LockControlReceiver` (protected by `WRITE_SECURE_SETTINGS`, so only `adb shell` can send it) supports
 provisioning, configuration, and emergency unlock:
 

@@ -31,8 +31,9 @@ remote shortcuts remain unaffected while preventing the stock display from takin
 PinLockActivity returns directly to Aurora TV Home so boot-lock unlocks cannot reveal Google TV underneath.
 When the owner activates the full-TV PIN lock (TvLock + PinLockActivity), HomeKeyService keeps the Google
 TV-style D-pad dial PIN screen (row-wheel + Left/OK/Right anti-shoulder-surfing entry) in front of foreign
-apps, stock home, inputs, assistant and settings windows while still allowing volume, power dialogs, and
-Aurora's own ClockActivity/ClockDream screensaver. PINs are stored as salted SHA-256 hashes in private
+apps, stock home, inputs, assistant and settings windows while still allowing volume, power dialogs, and the TV's regular system screensaver (Google TV Ambient Mode /
+Backdrop / Somnambulator, with Aurora's ClockActivity as fallback; screensaver settings screens stay
+blocked). PINs are stored as salted SHA-256 hashes in private
 SharedPreferences with progressive cooldowns, optional lock-on-startup, customizable inactivity auto-lock
 (e.g. 1 hour), on-TV screensaver delay/style/lock-screensaver settings, and an ADB-only
 WRITE_SECURE_SETTINGS broadcast receiver (LockControlReceiver) for private provisioning and emergency

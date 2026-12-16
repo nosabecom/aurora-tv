@@ -56,6 +56,9 @@ public class HomeKeyServiceTest {
         assertTrue(HomeKeyService.isPassiveWindowEvent(own, "android", "android.widget.Toast$TN"));
         assertTrue(HomeKeyService.isPassiveWindowEvent(own, own, "com.gathin.tvhome.ClockActivity"));
         assertTrue(HomeKeyService.isPassiveWindowEvent(own, own, "com.gathin.tvhome.ClockDream"));
+        assertTrue(HomeKeyService.isPassiveWindowEvent(own, "com.google.android.apps.tv.dreamx", "com.google.android.apps.tv.dreamx.DreamActivity"));
+        assertTrue(HomeKeyService.isPassiveWindowEvent(own, "com.google.android.backdrop", "com.google.android.backdrop.BackdropDream"));
+        assertTrue(HomeKeyService.isPassiveWindowEvent(own, "com.android.systemui", "com.android.systemui.Somnambulator"));
         assertFalse(HomeKeyService.isPassiveWindowEvent(own, own, "com.gathin.tvhome.MainActivity"));
         assertFalse(HomeKeyService.isPassiveWindowEvent(own, "com.netflix.ninja", "com.netflix.ninja.MainActivity"));
     }

@@ -2,6 +2,7 @@ package com.gathin.tvhome;
 
 import android.animation.ObjectAnimator;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
@@ -95,10 +96,26 @@ public final class PinLockActivity extends Activity {
     private final Runnable showLockScreensaver = () -> {
         if (mode == MODE_LOCK && foreground && TvLock.isLocked(this) && !isFinishing()) {
             autoLockedGrace = false;
-            startActivity(new Intent(this, ClockActivity.class));
-            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+            startLockScreensaver();
         }
     };
+
+    /**
+     * Launches the TV's regular system screensaver (Google TV Ambient Mode via Somnambulator),
+     * falling back to Aurora's built-in ClockActivity only if the firmware lacks Somnambulator.
+     */
+    private void startLockScreensaver() {
+        Intent systemDream = new Intent(Intent.ACTION_MAIN)
+                .setClassName("com.android.systemui", "com.android.systemui.Somnambulator")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(systemDream);
+            return;
+        } catch (ActivityNotFoundException | SecurityException ignored) {
+        }
+        startActivity(new Intent(this, ClockActivity.class));
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+    }
 
     private final Runnable cooldownTick = new Runnable() {
         @Override

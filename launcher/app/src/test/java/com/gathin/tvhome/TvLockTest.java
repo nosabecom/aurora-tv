@@ -167,6 +167,24 @@ public class TvLockTest {
         assertTrue(TvLock.isWeakeningAutoLock(60, 0));
     }
 
+    @Test public void systemScreensaverWindowsAllowedWhileLockedUnlessSettingsOrDisabled() {
+        String own = "com.nosabecom.auroratv";
+        assertTrue(TvLock.isAllowedScreensaverWindow("com.android.systemui", "com.android.systemui.Somnambulator"));
+        assertTrue(TvLock.isAllowedScreensaverWindow("com.google.android.apps.tv.dreamx", "com.google.android.apps.tv.dreamx.DreamActivity"));
+        assertTrue(TvLock.isAllowedScreensaverWindow("com.google.android.backdrop", "com.google.android.backdrop.BackdropDream"));
+        assertTrue(TvLock.isAllowedScreensaverWindow("com.android.dreams.basic", "com.android.dreams.basic.Colors"));
+
+        assertFalse(TvLock.isAllowedScreensaverWindow("com.google.android.apps.tv.dreamx", "com.google.android.apps.tv.dreamx.SettingsActivity"));
+        assertFalse(TvLock.isAllowedScreensaverWindow("com.google.android.backdrop", "com.google.android.backdrop.BackdropPreferencesActivity"));
+        assertFalse(TvLock.isAllowedScreensaverWindow("com.android.systemui", "com.android.systemui.recents.RecentsActivity"));
+        assertFalse(TvLock.isAllowedScreensaverWindow("com.google.android.apps.tv.launcherx", "com.google.android.apps.tv.launcherx.home.HomeActivity"));
+
+        assertFalse(TvLock.shouldBlockWindow(own, "com.google.android.apps.tv.dreamx", "com.google.android.apps.tv.dreamx.DreamActivity", true));
+        assertFalse(TvLock.shouldBlockWindow(own, "com.android.systemui", "com.android.systemui.Somnambulator", true));
+        assertTrue(TvLock.shouldBlockWindow(own, "com.google.android.apps.tv.dreamx", "com.google.android.apps.tv.dreamx.DreamActivity", false));
+        assertTrue(TvLock.shouldBlockWindow(own, "com.google.android.apps.tv.dreamx", "com.google.android.apps.tv.dreamx.SettingsActivity", true));
+    }
+
     @Test public void lockScreensaverDelayUsesConfiguredIdleOrDefault() {
         assertEquals(0L, TvLock.lockScreensaverDelayMs(false, 5));
         assertEquals(0L, TvLock.lockScreensaverDelayMs(false, 0));

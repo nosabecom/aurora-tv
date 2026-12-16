@@ -582,8 +582,9 @@ and a wallpaper.
     time Home comes up after the TV starts. Once per boot, so Home and Back still reach the launcher.
   - **TV lock PIN** (Set, Change, Generate random PIN, or Remove), **Lock on startup** (re-locks after every
     reboot), **Auto-lock after inactivity** (Off, 15 min, 30 min, 1 hour, 2 hours, or 3 hours), **Screensaver
-    while locked** (shows the clock screensaver over the PIN screen when idle), and **Lock TV now** to
-    immediately lock the TV behind the 4-digit PIN dial.
+    while locked** (launches the TV's system screensaver such as Google TV Ambient Mode over the PIN screen
+    when idle, falling back to the built-in clock), and **Lock TV now** to immediately lock the TV behind the
+    4-digit PIN dial.
   - **Screensaver delay** (Theme default, Off, or 1 to 30 min) and **Screensaver style** (Theme default,
     Wallpaper, Ambient glow, or Pure black) for the drifting clock screensaver on both Home and the lock screen.
   - **Follow theme (reset on-TV choices)**, which clears every choice above. Pushing or resetting a theme

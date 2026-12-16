@@ -64,8 +64,10 @@ public class HomeKeyService extends AccessibilityService {
     private String stockHomePackage = "";
     /** The stock launcher's HOME activities (stock_home_redirect), disabled ones and alias targets included. */
     private final Set<String> stockHome = new HashSet<>();
-    /** Latest non-transient foreground package seen via TYPE_WINDOW_STATE_CHANGED. */
+    /** Latest non-transient foreground package and class seen via TYPE_WINDOW_STATE_CHANGED. */
     private String lastWindowPackage = "";
+    private String lastWindowClass = "";
+    private volatile boolean dreaming;
     private AudioManager audioManager;
     /** Stops key filtering while a game controller is connected; null unless gamepad_passthrough and key_filter, or before the unlock. */
     private GamepadPassthrough gamepads;
@@ -110,10 +112,19 @@ public class HomeKeyService extends AccessibilityService {
             public void onReceive(Context context, Intent intent) {
                 if (intent == null) return;
                 String action = intent.getAction();
+                if (Intent.ACTION_DREAMING_STARTED.equals(action)) {
+                    dreaming = true;
+                    return;
+                }
+                if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                    dreaming = false;
+                    return;
+                }
                 if (Intent.ACTION_SCREEN_ON.equals(action) || Intent.ACTION_DREAMING_STOPPED.equals(action)) {
+                    if (Intent.ACTION_DREAMING_STOPPED.equals(action)) dreaming = false;
                     checkInactivityLock();
                     if (TvLock.applyLockOnBoot(HomeKeyService.this)) {
-                        if (!PinLockActivity.isForeground() && !ClockActivity.isForeground()) {
+                        if (!PinLockActivity.isForeground() && !ClockActivity.isForeground() && !dreaming) {
                             openLockScreen(false);
                         }
                     } else if (!stockHomePackage.isEmpty() && stockHomePackage.equals(lastWindowPackage)) {
@@ -279,7 +290,10 @@ public class HomeKeyService extends AccessibilityService {
     private long lastLockLaunchMs;
     private long lastStockHomeRedirectMs;
     private final Runnable lockRecheck = () -> {
-        if (TvLock.isLocked(this) && !PinLockActivity.isForeground() && !ClockActivity.isForeground()) {
+        boolean onAllowedDream = TvLock.isLockScreensaverEnabled(this)
+                && (dreaming || TvLock.isAllowedScreensaverWindow(lastWindowPackage, lastWindowClass));
+        if (TvLock.isLocked(this) && !PinLockActivity.isForeground()
+                && !ClockActivity.isForeground() && !onAllowedDream) {
             openLockScreen(false);
         }
     };
@@ -329,6 +343,7 @@ public class HomeKeyService extends AccessibilityService {
     static boolean isPassiveWindowEvent(String ownPackage, String eventPkg, String eventCls) {
         if (eventPkg == null || eventPkg.isEmpty()) return true;
         if ("android.widget.Toast$TN".equals(eventCls)) return true;
+        if (TvLock.isAllowedScreensaverWindow(eventPkg, eventCls)) return true;
         if (eventPkg.equals(ownPackage) && eventCls != null
                 && (eventCls.endsWith(".ClockActivity") || eventCls.endsWith(".ClockDream"))) {
             return true;
@@ -348,9 +363,10 @@ public class HomeKeyService extends AccessibilityService {
         if (pkg != null && !pkg.isEmpty() && !"android.widget.Toast$TN".equals(cls)
                 && (cls == null || (!cls.contains("VolumeDialog") && !cls.contains("VolumePanel")))) {
             lastWindowPackage = pkg;
+            lastWindowClass = cls == null ? "" : cls;
         }
         if (TvLock.applyLockOnBoot(this)) {
-            if (TvLock.shouldBlockWindow(getPackageName(), pkg, cls)) {
+            if (TvLock.shouldBlockWindow(getPackageName(), pkg, cls, TvLock.isLockScreensaverEnabled(this))) {
                 long now = SystemClock.uptimeMillis();
                 if (now - lastLockLaunchMs >= LOCK_LAUNCH_DEBOUNCE_MS) {
                     lastLockLaunchMs = now;

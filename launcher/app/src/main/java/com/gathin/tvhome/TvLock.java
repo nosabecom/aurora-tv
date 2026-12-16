@@ -184,14 +184,40 @@ final class TvLock {
     }
 
     /**
+     * Whether {@code eventPackage}/{@code eventClass} belongs to the TV's system screensaver
+     * (Google TV Ambient Mode / Backdrop / AOSP DreamService / Somnambulator launcher). Settings
+     * screens inside those packages remain blocked while locked.
+     */
+    static boolean isAllowedScreensaverWindow(String eventPackage, String eventClass) {
+        if (eventPackage == null || eventPackage.isEmpty()) return false;
+        if ("com.android.systemui".equals(eventPackage)) {
+            return "com.android.systemui.Somnambulator".equals(eventClass);
+        }
+        boolean dreamPkg = "com.google.android.apps.tv.dreamx".equals(eventPackage)
+                || "com.google.android.backdrop".equals(eventPackage)
+                || eventPackage.startsWith("com.android.dreams.");
+        if (!dreamPkg) return false;
+        if (eventClass != null && (eventClass.contains("Settings") || eventClass.contains("Preference"))) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
      * Whether a foreground window event from {@code eventPackage} / {@code eventClass} must be covered
      * by the lock screen while the TV is locked. Allows Aurora TV itself plus benign volume and power
-     * dialogs so the TV can still be muted or powered off, while blocking every app, launcher, input
+     * dialogs (and, when enabled, the TV's system screensaver) while blocking every app, launcher, input
      * picker, voice assistant and settings screen.
      */
     static boolean shouldBlockWindow(String ownPackage, String eventPackage, String eventClass) {
+        return shouldBlockWindow(ownPackage, eventPackage, eventClass, true);
+    }
+
+    static boolean shouldBlockWindow(String ownPackage, String eventPackage, String eventClass,
+                                     boolean allowScreensaver) {
         if (eventPackage == null || eventPackage.isEmpty()) return false;
         if (eventPackage.equals(ownPackage)) return false;
+        if (allowScreensaver && isAllowedScreensaverWindow(eventPackage, eventClass)) return false;
         if (eventClass != null) {
             if ("android.widget.Toast$TN".equals(eventClass)) return false;
             if ("com.android.systemui".equals(eventPackage) || "android".equals(eventPackage)) {
