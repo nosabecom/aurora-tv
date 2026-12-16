@@ -43,6 +43,11 @@ final class Config {
     static final String ROWS_BELOW_DOCK_KEY = "rows_below_dock";
     static final String WALLPAPER_CHOICE_KEY = "wallpaper_choice";
     static final String DOCK_OPACITY_KEY = "dock_opacity";
+    static final String IDLE_CLOCK_MINUTES_KEY = "home_idle_clock_minutes";
+    static final String CLOCK_STYLE_KEY = "clock_style";
+    static final String CLOCK_STYLE_WALLPAPER = "wallpaper";
+    static final String CLOCK_STYLE_GLOW = "glow";
+    static final String CLOCK_STYLE_BLACK = "black";
     /**
      * Counts the changes made in Launcher settings. Home remembers the count it was built with and rebuilds on
      * resume when it differs, however the settings were left (see MainActivity#onResume).
@@ -562,6 +567,19 @@ final class Config {
         if (chosenColumns >= 4 && chosenColumns <= 7) columns = chosenColumns;
         int chosenRows = choices.getInt(ROWS_BELOW_DOCK_KEY, rowsBelow);
         if (chosenRows >= 0 && chosenRows <= 3) rowsBelow = chosenRows;
+        int chosenIdleClock = choices.getInt(IDLE_CLOCK_MINUTES_KEY, -1);
+        if (chosenIdleClock >= 0 && chosenIdleClock <= 1440) idleClockMinutes = chosenIdleClock;
+        String chosenClockStyle = choices.getString(CLOCK_STYLE_KEY, null);
+        if (CLOCK_STYLE_WALLPAPER.equals(chosenClockStyle)) {
+            clockWallpaper = true;
+            clockGlow = true;
+        } else if (CLOCK_STYLE_GLOW.equals(chosenClockStyle)) {
+            clockWallpaper = false;
+            clockGlow = true;
+        } else if (CLOCK_STYLE_BLACK.equals(chosenClockStyle)) {
+            clockWallpaper = false;
+            clockGlow = false;
+        }
         animations = choices.getBoolean("animations", animations);
         advancedEffects = choices.getBoolean("advanced_effects", advancedEffects);
         File wallpaper = ThemeFiles.singleWallpaper(dir);
@@ -649,11 +667,12 @@ final class Config {
             SharedPreferences.Editor editor = choices.edit();
             if (!"absent".equals(token)) editor.remove("columns").remove("animations")
                     .remove("advanced_effects").remove(ROWS_BELOW_DOCK_KEY).remove(WALLPAPER_CHOICE_KEY)
-                    .remove(DOCK_OPACITY_KEY);
+                    .remove(DOCK_OPACITY_KEY).remove(IDLE_CLOCK_MINUTES_KEY).remove(CLOCK_STYLE_KEY);
             editor.putString(THEME_SIGNATURE_KEY, signature).commit();
         } else if (!seen.equals(signature)) {
             choices.edit().remove("columns").remove("animations").remove("advanced_effects")
                     .remove(ROWS_BELOW_DOCK_KEY).remove(WALLPAPER_CHOICE_KEY).remove(DOCK_OPACITY_KEY)
+                    .remove(IDLE_CLOCK_MINUTES_KEY).remove(CLOCK_STYLE_KEY)
                     .putString(THEME_SIGNATURE_KEY, signature).commit();
         }
     }

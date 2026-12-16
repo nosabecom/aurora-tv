@@ -1,6 +1,8 @@
 package com.gathin.tvhome;
 
 import org.junit.Test;
+import java.util.Collections;
+import java.util.Set;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -31,5 +33,30 @@ public class HomeKeyServiceTest {
 
     @Test public void noBootCountMeansNoProbe() {
         assertFalse(HomeKeyService.firstBindAfterBoot(-1, -1, SOON));
+    }
+
+    @Test public void stockHomeMatchingCatchesHomeAndSubActivitiesWhileIgnoringToasts() {
+        String stockPkg = "com.google.android.apps.tv.launcherx";
+        Set<String> activities = Collections.singleton(stockPkg + ".home.HomeActivity");
+
+        assertTrue(HomeKeyService.isStockHomeActivity(stockPkg, activities, stockPkg, stockPkg + ".home.HomeActivity"));
+        assertFalse(HomeKeyService.isStockHomeActivity(stockPkg, activities, stockPkg, stockPkg + ".profile.core.AccountVerificationActivity"));
+        assertFalse(HomeKeyService.isStockHomeActivity(stockPkg, activities, "com.netflix.ninja", stockPkg + ".home.HomeActivity"));
+
+        assertTrue(HomeKeyService.isStockPackageWindow(stockPkg, stockPkg, stockPkg + ".profile.core.AccountVerificationActivity"));
+        assertTrue(HomeKeyService.isStockPackageWindow(stockPkg, stockPkg, "android.widget.FrameLayout"));
+        assertFalse(HomeKeyService.isStockPackageWindow(stockPkg, stockPkg, "android.widget.Toast$TN"));
+        assertFalse(HomeKeyService.isStockPackageWindow(stockPkg, "com.netflix.ninja", "com.netflix.ninja.MainActivity"));
+        assertFalse(HomeKeyService.isStockPackageWindow("", stockPkg, stockPkg + ".home.HomeActivity"));
+    }
+
+    @Test public void passiveWindowEventsDoNotResetInactivity() {
+        String own = "com.nosabecom.auroratv";
+        assertTrue(HomeKeyService.isPassiveWindowEvent(own, null, null));
+        assertTrue(HomeKeyService.isPassiveWindowEvent(own, "android", "android.widget.Toast$TN"));
+        assertTrue(HomeKeyService.isPassiveWindowEvent(own, own, "com.gathin.tvhome.ClockActivity"));
+        assertTrue(HomeKeyService.isPassiveWindowEvent(own, own, "com.gathin.tvhome.ClockDream"));
+        assertFalse(HomeKeyService.isPassiveWindowEvent(own, own, "com.gathin.tvhome.MainActivity"));
+        assertFalse(HomeKeyService.isPassiveWindowEvent(own, "com.netflix.ninja", "com.netflix.ninja.MainActivity"));
     }
 }

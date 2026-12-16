@@ -24,12 +24,19 @@ and scheduled photo jobs are removed during this update. No photos or sharing UR
 ## Firmware and launch paths
 
 HomeKeyService, InputKeyService and RemoteKeys preserve the audited upstream behavior while unlocked,
-including stock_home_redirect=com.google.android.apps.tv.launcherx and key_filter=false. When the
-owner activates the full-TV PIN lock (TvLock + PinLockActivity), HomeKeyService keeps the Google TV-style
-D-pad dial PIN screen (row-wheel + Left/OK/Right anti-shoulder-surfing entry) in front of foreign apps, stock home, inputs, assistant and settings windows while still
-allowing volume and power dialogs. PINs are stored as salted SHA-256 hashes in private SharedPreferences
-with progressive cooldowns, optional lock-on-startup, and an ADB-only WRITE_SECURE_SETTINGS broadcast
-receiver (LockControlReceiver) for private provisioning and emergency recovery. No PIN is committed to Git.
+including stock_home_redirect=com.google.android.apps.tv.launcherx and key_filter=false. HomeKeyService
+also captures alias target activities, retries stock-launcher redirects across unlock/wake transitions,
+and catches non-home Google TV launcher screens after a brief settle window so dedicated Netflix/YouTube
+remote shortcuts remain unaffected while preventing the stock display from taking over. Unlocking
+PinLockActivity returns directly to Aurora TV Home so boot-lock unlocks cannot reveal Google TV underneath.
+When the owner activates the full-TV PIN lock (TvLock + PinLockActivity), HomeKeyService keeps the Google
+TV-style D-pad dial PIN screen (row-wheel + Left/OK/Right anti-shoulder-surfing entry) in front of foreign
+apps, stock home, inputs, assistant and settings windows while still allowing volume, power dialogs, and
+Aurora's own ClockActivity/ClockDream screensaver. PINs are stored as salted SHA-256 hashes in private
+SharedPreferences with progressive cooldowns, optional lock-on-startup, customizable inactivity auto-lock
+(e.g. 1 hour), on-TV screensaver delay/style/lock-screensaver settings, and an ADB-only
+WRITE_SECURE_SETTINGS broadcast receiver (LockControlReceiver) for private provisioning and emergency
+recovery. No PIN is committed to Git.
 AppAdapter retains the original tiles, with an inset correction for the stable header viewport.
 Google TV and setupwraith stay enabled; do not change default-HOME priority, assistant, casting, firmware updates,
 streaming apps, Bluetooth, inputs, keyboard, Play Store/Services or Tailscale.

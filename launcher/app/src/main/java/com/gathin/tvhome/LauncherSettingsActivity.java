@@ -29,6 +29,7 @@ public final class LauncherSettingsActivity extends Activity {
     private static final int REQ_PIN_VERIFY_REMOVE = 103;
     private static final int REQ_PIN_VERIFY_RANDOM = 104;
     private static final int REQ_PIN_VERIFY_BOOT_OFF = 105;
+    private static final int REQ_PIN_VERIFY_AUTO_LOCK = 106;
     private SharedPreferences choices;
     private final TextView[] columnChoices = new TextView[4];
     private final TextView[] rowChoices = new TextView[4];
@@ -39,7 +40,11 @@ public final class LauncherSettingsActivity extends Activity {
     private TextView advancedChoice;
     private TextView tvLockPinChoice;
     private TextView tvLockOnBootChoice;
+    private TextView tvLockAutoLockChoice;
+    private TextView tvLockScreensaverChoice;
     private TextView tvLockNowChoice;
+    private TextView screensaverDelayChoice;
+    private TextView screensaverStyleChoice;
     private TextView followThemeChoice;
     private TextView openOnStartChoice;
     private int columns;
@@ -47,6 +52,7 @@ public final class LauncherSettingsActivity extends Activity {
     private int dockOpacity;
     private boolean animations;
     private boolean advancedEffects;
+    private int pendingAutoLockMinutes = -1;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -147,14 +153,26 @@ public final class LauncherSettingsActivity extends Activity {
         tvLockPinChoice.setOnClickListener(v -> showTvLockMenu());
         tvLockOnBootChoice = findViewById(R.id.tvLockOnBootChoice);
         tvLockOnBootChoice.setOnClickListener(v -> toggleLockOnBoot());
+        tvLockAutoLockChoice = findViewById(R.id.tvLockAutoLockChoice);
+        tvLockAutoLockChoice.setOnClickListener(v -> showAutoLockPicker());
+        tvLockScreensaverChoice = findViewById(R.id.tvLockScreensaverChoice);
+        tvLockScreensaverChoice.setOnClickListener(v -> {
+            TvLock.setLockScreensaverEnabled(this, !TvLock.isLockScreensaverEnabled(this));
+            refresh();
+        });
         tvLockNowChoice = findViewById(R.id.tvLockNowChoice);
         tvLockNowChoice.setOnClickListener(v -> lockTvNow());
+        screensaverDelayChoice = findViewById(R.id.screensaverDelayChoice);
+        screensaverDelayChoice.setOnClickListener(v -> showScreensaverDelayPicker());
+        screensaverStyleChoice = findViewById(R.id.screensaverStyleChoice);
+        screensaverStyleChoice.setOnClickListener(v -> showScreensaverStylePicker());
         followThemeChoice = findViewById(R.id.followThemeChoice);
         followThemeChoice.setOnClickListener(v -> {
             if (!hasOnTvChoices()) return;
             choices.edit().remove("columns").remove(Config.ROWS_BELOW_DOCK_KEY).remove("animations")
                     .remove("advanced_effects").remove(Config.WALLPAPER_CHOICE_KEY)
-                    .remove(Config.DOCK_OPACITY_KEY).remove(OpenOnStart.KEY).commit();
+                    .remove(Config.DOCK_OPACITY_KEY).remove(OpenOnStart.KEY)
+                    .remove(Config.IDLE_CLOCK_MINUTES_KEY).remove(Config.CLOCK_STYLE_KEY).commit();
             Config current = Config.load(this);
             columns = current.columns;
             rowsBelowDock = current.rowsBelowDock;
@@ -177,6 +195,12 @@ public final class LauncherSettingsActivity extends Activity {
     }
 
     @Override
+    public void onUserInteraction() {
+        super.onUserInteraction();
+        TvLock.recordActivity();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         if (TvLock.applyLockOnBoot(this)) {
@@ -184,13 +208,17 @@ public final class LauncherSettingsActivity extends Activity {
             finish();
             return;
         }
+        TvLock.recordActivity();
         refresh();
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK) return;
+        if (resultCode != RESULT_OK) {
+            if (requestCode == REQ_PIN_VERIFY_AUTO_LOCK) pendingAutoLockMinutes = -1;
+            return;
+        }
         if (requestCode == REQ_PIN_VERIFY_REMOVE) {
             TvLock.clearPin(this);
             Toast.makeText(this, R.string.tv_lock_pin_removed, Toast.LENGTH_SHORT).show();
@@ -198,6 +226,9 @@ public final class LauncherSettingsActivity extends Activity {
             showRandomPinDialog();
         } else if (requestCode == REQ_PIN_VERIFY_BOOT_OFF) {
             TvLock.setLockOnBoot(this, false);
+        } else if (requestCode == REQ_PIN_VERIFY_AUTO_LOCK && pendingAutoLockMinutes >= 0) {
+            TvLock.setAutoLockMinutes(this, pendingAutoLockMinutes);
+            pendingAutoLockMinutes = -1;
         }
         refresh();
     }
@@ -266,6 +297,117 @@ public final class LauncherSettingsActivity extends Activity {
             TvLock.setLockOnBoot(this, true);
             refresh();
         }
+    }
+
+    private void showAutoLockPicker() {
+        if (!TvLock.hasPin(this)) {
+            startActivityForResult(PinLockActivity.intentForMode(this, PinLockActivity.MODE_SETUP), REQ_PIN_SETUP);
+            return;
+        }
+        int current = TvLock.autoLockMinutes(this);
+        String[] labels = new String[TvLock.AUTO_LOCK_PRESETS.length];
+        int checked = -1;
+        for (int i = 0; i < TvLock.AUTO_LOCK_PRESETS.length; i++) {
+            int mins = TvLock.AUTO_LOCK_PRESETS[i];
+            labels[i] = formatDuration(mins);
+            if (mins == current) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.tv_lock_auto_lock)
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    dialog.dismiss();
+                    int chosen = TvLock.AUTO_LOCK_PRESETS[which];
+                    if (chosen == current) return;
+                    if (TvLock.isWeakeningAutoLock(current, chosen)) {
+                        pendingAutoLockMinutes = chosen;
+                        startActivityForResult(
+                                PinLockActivity.intentForMode(this, PinLockActivity.MODE_VERIFY),
+                                REQ_PIN_VERIFY_AUTO_LOCK);
+                    } else {
+                        TvLock.setAutoLockMinutes(this, chosen);
+                        refresh();
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void showScreensaverDelayPicker() {
+        int[] presets = TvLock.SCREENSAVER_PRESETS;
+        String[] labels = new String[presets.length];
+        boolean hasOverride = choices.contains(Config.IDLE_CLOCK_MINUTES_KEY);
+        int current = hasOverride ? choices.getInt(Config.IDLE_CLOCK_MINUTES_KEY, -1) : -1;
+        int checked = -1;
+        for (int i = 0; i < presets.length; i++) {
+            labels[i] = formatDuration(presets[i]);
+            if (hasOverride && presets[i] == current) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.screensaver_delay)
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    dialog.dismiss();
+                    choices.edit().putInt(Config.IDLE_CLOCK_MINUTES_KEY, presets[which]).apply();
+                    changed();
+                    refresh();
+                })
+                .setNeutralButton(R.string.wallpaper_theme_default, (dialog, which) -> {
+                    choices.edit().remove(Config.IDLE_CLOCK_MINUTES_KEY).apply();
+                    changed();
+                    refresh();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private void showScreensaverStylePicker() {
+        String[] values = {Config.CLOCK_STYLE_WALLPAPER, Config.CLOCK_STYLE_GLOW, Config.CLOCK_STYLE_BLACK};
+        String[] labels = {
+                getString(R.string.screensaver_style_wallpaper),
+                getString(R.string.screensaver_style_glow),
+                getString(R.string.screensaver_style_black)
+        };
+        String current = choices.getString(Config.CLOCK_STYLE_KEY, null);
+        int checked = -1;
+        for (int i = 0; i < values.length; i++) {
+            if (values[i].equals(current)) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.screensaver_style)
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    dialog.dismiss();
+                    choices.edit().putString(Config.CLOCK_STYLE_KEY, values[which]).apply();
+                    changed();
+                    refresh();
+                })
+                .setNeutralButton(R.string.wallpaper_theme_default, (dialog, which) -> {
+                    choices.edit().remove(Config.CLOCK_STYLE_KEY).apply();
+                    changed();
+                    refresh();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private String formatDuration(int minutes) {
+        if (minutes <= 0) return getString(R.string.off);
+        if (minutes == 60) return getString(R.string.duration_one_hour);
+        if (minutes % 60 == 0) return getString(R.string.duration_hours, minutes / 60);
+        return getString(R.string.duration_minutes, minutes);
+    }
+
+    private String screensaverDelayLabel() {
+        if (!choices.contains(Config.IDLE_CLOCK_MINUTES_KEY)) {
+            return getString(R.string.wallpaper_theme_default);
+        }
+        return formatDuration(choices.getInt(Config.IDLE_CLOCK_MINUTES_KEY, 0));
+    }
+
+    private String screensaverStyleLabel() {
+        String style = choices.getString(Config.CLOCK_STYLE_KEY, null);
+        if (Config.CLOCK_STYLE_WALLPAPER.equals(style)) return getString(R.string.screensaver_style_wallpaper);
+        if (Config.CLOCK_STYLE_GLOW.equals(style)) return getString(R.string.screensaver_style_glow);
+        if (Config.CLOCK_STYLE_BLACK.equals(style)) return getString(R.string.screensaver_style_black);
+        return getString(R.string.wallpaper_theme_default);
     }
 
     private void lockTvNow() {
@@ -423,6 +565,14 @@ public final class LauncherSettingsActivity extends Activity {
         tvLockOnBootChoice.setText(getString(R.string.tv_lock_on_boot_state,
                 getString(lockOnBoot ? R.string.on : R.string.off)));
         tvLockOnBootChoice.setAlpha(hasPin ? 1f : 0.5f);
+        tvLockAutoLockChoice.setText(getString(R.string.tv_lock_auto_lock_state,
+                formatDuration(TvLock.autoLockMinutes(this))));
+        tvLockAutoLockChoice.setAlpha(hasPin ? 1f : 0.5f);
+        boolean lockScreensaver = TvLock.isLockScreensaverEnabled(this);
+        tvLockScreensaverChoice.setText(getString(R.string.tv_lock_screensaver_state,
+                getString(lockScreensaver ? R.string.on : R.string.off)));
+        screensaverDelayChoice.setText(getString(R.string.screensaver_delay_state, screensaverDelayLabel()));
+        screensaverStyleChoice.setText(getString(R.string.screensaver_style_state, screensaverStyleLabel()));
         followThemeChoice.setSelected(!hasOnTvChoices());
     }
 
@@ -430,7 +580,9 @@ public final class LauncherSettingsActivity extends Activity {
         return choices.contains("columns") || choices.contains(Config.ROWS_BELOW_DOCK_KEY)
                 || choices.contains("animations") || choices.contains("advanced_effects")
                 || choices.contains(Config.WALLPAPER_CHOICE_KEY) || choices.contains(Config.DOCK_OPACITY_KEY)
-                || choices.contains(OpenOnStart.KEY);
+                || choices.contains(OpenOnStart.KEY)
+                || choices.contains(Config.IDLE_CLOCK_MINUTES_KEY)
+                || choices.contains(Config.CLOCK_STYLE_KEY);
     }
 
     private void open(Intent intent) {

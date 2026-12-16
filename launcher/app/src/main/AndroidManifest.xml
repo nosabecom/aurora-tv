@@ -119,6 +119,7 @@
             android:permission="android.permission.WRITE_SECURE_SETTINGS">
             <intent-filter>
                 <action android:name="com.gathin.tvhome.action.SET_PIN" />
+                <action android:name="com.gathin.tvhome.action.CONFIGURE" />
                 <action android:name="com.gathin.tvhome.action.LOCK" />
                 <action android:name="com.gathin.tvhome.action.UNLOCK" />
                 <action android:name="com.gathin.tvhome.action.CLEAR_PIN" />

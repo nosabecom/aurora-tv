@@ -8,6 +8,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.media.AudioManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -56,8 +58,15 @@ public class HomeKeyService extends AccessibilityService {
 
     /** Waits for the user to unlock when Android binds this service at boot; null once the config is read. */
     private BroadcastReceiver unlockReceiver;
-    /** The stock launcher's HOME activities (stock_home_redirect), disabled ones included. */
+    /** Watches screen wake and dream exit so inactivity auto-lock and stock-home redirect fire immediately. */
+    private BroadcastReceiver screenReceiver;
+    /** Package name of the stock launcher configured in stock_home_redirect. */
+    private String stockHomePackage = "";
+    /** The stock launcher's HOME activities (stock_home_redirect), disabled ones and alias targets included. */
     private final Set<String> stockHome = new HashSet<>();
+    /** Latest non-transient foreground package seen via TYPE_WINDOW_STATE_CHANGED. */
+    private String lastWindowPackage = "";
+    private AudioManager audioManager;
     /** Stops key filtering while a game controller is connected; null unless gamepad_passthrough and key_filter, or before the unlock. */
     private GamepadPassthrough gamepads;
 
@@ -94,10 +103,49 @@ public class HomeKeyService extends AccessibilityService {
         unlockReceiver = null;
     }
 
+    private void registerScreenReceiver() {
+        if (screenReceiver != null) return;
+        screenReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null) return;
+                String action = intent.getAction();
+                if (Intent.ACTION_SCREEN_ON.equals(action) || Intent.ACTION_DREAMING_STOPPED.equals(action)) {
+                    checkInactivityLock();
+                    if (TvLock.applyLockOnBoot(HomeKeyService.this)) {
+                        if (!PinLockActivity.isForeground() && !ClockActivity.isForeground()) {
+                            openLockScreen(false);
+                        }
+                    } else if (!stockHomePackage.isEmpty() && stockHomePackage.equals(lastWindowPackage)) {
+                        handler.removeCallbacks(stockHomeRecheck);
+                        handler.postDelayed(stockHomeRecheck, STOCK_HOME_RECHECK_MS);
+                    }
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_SCREEN_ON);
+        filter.addAction(Intent.ACTION_SCREEN_OFF);
+        filter.addAction(Intent.ACTION_DREAMING_STARTED);
+        filter.addAction(Intent.ACTION_DREAMING_STOPPED);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(screenReceiver, filter);
+        }
+    }
+
+    private void unregisterScreenReceiver() {
+        if (screenReceiver == null) return;
+        unregisterReceiver(screenReceiver);
+        screenReceiver = null;
+    }
+
     @Override
     public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         stopWaitingForUnlock();
+        unregisterScreenReceiver();
         if (gamepads != null) gamepads.stop();
         if (consumeVolumeKeys) VolumeKeys.stop();
         super.onDestroy();
@@ -116,23 +164,38 @@ public class HomeKeyService extends AccessibilityService {
         appKeys = RemoteKeys.parseAppKeys(config.appKeys);
         appScancodes = RemoteKeys.parseAppScancodes(config.appKeys);
         RemoteKeys.applyKeyFilter(this, config.keyFilter);
+        audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
         stockHome.clear();
-        if (!config.stockHomeRedirect.isEmpty()) {
-            Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(config.stockHomeRedirect);
+        stockHomePackage = config.stockHomeRedirect;
+        if (!stockHomePackage.isEmpty()) {
+            Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setPackage(stockHomePackage);
             for (ResolveInfo ri : getPackageManager().queryIntentActivities(home, PackageManager.MATCH_DISABLED_COMPONENTS)) {
-                stockHome.add(ri.activityInfo.name);
+                if (ri.activityInfo != null) {
+                    stockHome.add(ri.activityInfo.name);
+                    if (ri.activityInfo.targetActivity != null && !ri.activityInfo.targetActivity.isEmpty()) {
+                        stockHome.add(ri.activityInfo.targetActivity);
+                    }
+                }
             }
         }
-        // Watch window changes both for stock_home_redirect and to keep the TV locked if another app
-        // (or a remote shortcut button) tries to open while TvLock is active.
+        // Watch window changes for stock_home_redirect and TvLock enforcement, and lightweight UI
+        // interaction events so inactivity auto-lock works even with key_filter=false.
         AccessibilityServiceInfo info = getServiceInfo();
         if (info != null) {
-            info.eventTypes |= AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
+            info.eventTypes |= AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    | AccessibilityEvent.TYPE_VIEW_FOCUSED
+                    | AccessibilityEvent.TYPE_VIEW_CLICKED
+                    | AccessibilityEvent.TYPE_VIEW_SELECTED
+                    | AccessibilityEvent.TYPE_VIEW_SCROLLED;
             setServiceInfo(info);
         }
+        registerScreenReceiver();
+        TvLock.recordActivity();
+        handler.removeCallbacks(inactivityCheck);
+        handler.postDelayed(inactivityCheck, INACTIVITY_POLL_MS);
         if (TvLock.applyLockOnBoot(this)) {
-            openLockScreen();
-        } else if (!stockHome.isEmpty()) {
+            openLockScreen(false);
+        } else if (!stockHome.isEmpty() || !stockHomePackage.isEmpty()) {
             probeAtBoot();
         }
         holdAppKeys = RemoteKeys.parseHoldAppKeys(config.appKeys);
@@ -160,11 +223,12 @@ public class HomeKeyService extends AccessibilityService {
                     || holdAppScancodes.containsKey(event.getScanCode())
                     || appKeys.containsKey(event.getKeyCode())
                     || holdAppKeys.containsKey(event.getKeyCode())) {
-                if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) openLockScreen();
+                if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) openLockScreen(false);
                 return true;
             }
             return false;
         }
+        TvLock.recordActivity();
         if (consumeVolumeKeys && VolumeKeys.handle(this, event)) return true;
         // A scancode entry is more specific than any keycode, so it goes first.
         if (RemoteKeys.handle(this, event, appScancodes.get(event.getScanCode()),
@@ -208,34 +272,115 @@ public class HomeKeyService extends AccessibilityService {
 
     private static final long LOCK_LAUNCH_DEBOUNCE_MS = 150L;
     private static final long LOCK_RECHECK_DELAY_MS = 350L;
+    private static final long STOCK_HOME_DEBOUNCE_MS = 150L;
+    private static final long STOCK_HOME_RECHECK_MS = 350L;
+    private static final long STOCK_PKG_SETTLE_MS = 450L;
+    private static final long INACTIVITY_POLL_MS = 30_000L;
     private long lastLockLaunchMs;
+    private long lastStockHomeRedirectMs;
     private final Runnable lockRecheck = () -> {
-        if (TvLock.isLocked(this) && !PinLockActivity.isForeground()) openLockScreen();
+        if (TvLock.isLocked(this) && !PinLockActivity.isForeground() && !ClockActivity.isForeground()) {
+            openLockScreen(false);
+        }
     };
+    private final Runnable stockHomeRecheck = () -> {
+        if (TvLock.isLocked(this)) return;
+        if (!stockHomePackage.isEmpty() && stockHomePackage.equals(lastWindowPackage)) {
+            openHome();
+        }
+    };
+    private final Runnable inactivityCheck = new Runnable() {
+        @Override
+        public void run() {
+            checkInactivityLock();
+            handler.postDelayed(this, INACTIVITY_POLL_MS);
+        }
+    };
+
+    private void checkInactivityLock() {
+        if (!TvLock.hasPin(this) || TvLock.isLocked(this)) return;
+        int minutes = TvLock.autoLockMinutes(this);
+        if (minutes <= 0) return;
+        boolean mediaPlaying = audioManager != null && audioManager.isMusicActive();
+        if (mediaPlaying) {
+            TvLock.recordActivity();
+            return;
+        }
+        if (TvLock.isInactivityExceeded(true, false, minutes,
+                TvLock.lastActivityElapsedMs(), SystemClock.elapsedRealtime(), false)) {
+            if (TvLock.lock(this)) openLockScreen(true);
+        }
+    }
+
+    static boolean isStockHomeActivity(String stockPkg, Set<String> stockActivities,
+                                       String eventPkg, String eventCls) {
+        if (eventCls == null || !stockActivities.contains(eventCls)) return false;
+        return stockPkg == null || stockPkg.isEmpty()
+                || eventPkg == null || eventPkg.isEmpty()
+                || stockPkg.equals(eventPkg);
+    }
+
+    static boolean isStockPackageWindow(String stockPkg, String eventPkg, String eventCls) {
+        if (stockPkg == null || stockPkg.isEmpty()) return false;
+        if (!stockPkg.equals(eventPkg)) return false;
+        return !"android.widget.Toast$TN".equals(eventCls);
+    }
+
+    static boolean isPassiveWindowEvent(String ownPackage, String eventPkg, String eventCls) {
+        if (eventPkg == null || eventPkg.isEmpty()) return true;
+        if ("android.widget.Toast$TN".equals(eventCls)) return true;
+        if (eventPkg.equals(ownPackage) && eventCls != null
+                && (eventCls.endsWith(".ClockActivity") || eventCls.endsWith(".ClockDream"))) {
+            return true;
+        }
+        return false;
+    }
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+        int type = event.getEventType();
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            if (!TvLock.isLocked(this)) TvLock.recordActivity();
+            return;
+        }
+        String pkg = event.getPackageName() == null ? null : event.getPackageName().toString();
+        String cls = event.getClassName() == null ? null : event.getClassName().toString();
+        if (pkg != null && !pkg.isEmpty() && !"android.widget.Toast$TN".equals(cls)
+                && (cls == null || (!cls.contains("VolumeDialog") && !cls.contains("VolumePanel")))) {
+            lastWindowPackage = pkg;
+        }
         if (TvLock.applyLockOnBoot(this)) {
-            CharSequence pkg = event.getPackageName();
-            CharSequence cls = event.getClassName();
-            if (TvLock.shouldBlockWindow(getPackageName(),
-                    pkg == null ? null : pkg.toString(),
-                    cls == null ? null : cls.toString())) {
+            if (TvLock.shouldBlockWindow(getPackageName(), pkg, cls)) {
                 long now = SystemClock.uptimeMillis();
                 if (now - lastLockLaunchMs >= LOCK_LAUNCH_DEBOUNCE_MS) {
                     lastLockLaunchMs = now;
-                    openLockScreen();
+                    openLockScreen(false);
                 }
                 handler.removeCallbacks(lockRecheck);
                 handler.postDelayed(lockRecheck, LOCK_RECHECK_DELAY_MS);
             }
             return;
         }
-        // stock_home_redirect: the firmware turned the stock launcher back on and its home screen came up.
-        if (stockHome.isEmpty()) return;
-        CharSequence cls = event.getClassName();
-        if (cls != null && stockHome.contains(cls.toString())) openHome();
+        if (!isPassiveWindowEvent(getPackageName(), pkg, cls)) {
+            TvLock.recordActivity();
+        }
+        // stock_home_redirect: keep the stock launcher out of the foreground without disturbing
+        // transient shortcut trampolines (e.g. dedicated Netflix/YouTube remote keys).
+        if (stockHome.isEmpty() && stockHomePackage.isEmpty()) return;
+        if (isStockHomeActivity(stockHomePackage, stockHome, pkg, cls)) {
+            long now = SystemClock.uptimeMillis();
+            if (now - lastStockHomeRedirectMs >= STOCK_HOME_DEBOUNCE_MS) {
+                lastStockHomeRedirectMs = now;
+                openHome();
+            }
+            handler.removeCallbacks(stockHomeRecheck);
+            handler.postDelayed(stockHomeRecheck, STOCK_HOME_RECHECK_MS);
+        } else if (isStockPackageWindow(stockHomePackage, pkg, cls)) {
+            handler.removeCallbacks(stockHomeRecheck);
+            handler.postDelayed(stockHomeRecheck, STOCK_PKG_SETTLE_MS);
+        } else if (pkg != null && !pkg.isEmpty() && !pkg.equals(stockHomePackage)) {
+            handler.removeCallbacks(stockHomeRecheck);
+        }
     }
 
     /** How long after boot the first bind still counts as "at boot" for probeAtBoot. */
@@ -286,9 +431,9 @@ public class HomeKeyService extends AccessibilityService {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
     }
 
-    private void openLockScreen() {
+    private void openLockScreen(boolean autoLocked) {
         try {
-            startActivity(PinLockActivity.lockIntent(this));
+            startActivity(PinLockActivity.lockIntent(this, autoLocked));
         } catch (ActivityNotFoundException | SecurityException ignored) {
         }
     }

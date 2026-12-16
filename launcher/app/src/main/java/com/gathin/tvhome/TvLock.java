@@ -28,6 +28,10 @@ final class TvLock {
     static final int DIAL_COL_RIGHT = 2;
     static final long BASE_COOLDOWN_MS = 30_000L;
     static final long MAX_COOLDOWN_MS = 300_000L;
+    static final int MAX_AUTO_LOCK_MINUTES = 1440;
+    static final int DEFAULT_LOCK_SCREENSAVER_MINUTES = 2;
+    static final int[] AUTO_LOCK_PRESETS = {0, 15, 30, 60, 120, 180};
+    static final int[] SCREENSAVER_PRESETS = {0, 1, 2, 5, 10, 15, 30};
 
     static final String PREFS_NAME = "tv_lock";
     private static final String KEY_SALT = "pin_salt";
@@ -35,10 +39,15 @@ final class TvLock {
     private static final String KEY_LOCKED = "locked";
     private static final String KEY_LOCK_ON_BOOT = "lock_on_boot";
     private static final String KEY_BOOT_HANDLED = "lock_boot_handled";
+    private static final String KEY_AUTO_LOCK_MINUTES = "auto_lock_minutes";
+    private static final String KEY_LOCK_SCREENSAVER = "lock_screensaver";
     private static final String KEY_FAILED_ATTEMPTS = "failed_attempts";
     private static final String KEY_COOLDOWN_ELAPSED = "cooldown_until_elapsed";
     private static final String KEY_COOLDOWN_WALL = "cooldown_until_wall";
     private static final String KEY_COOLDOWN_BOOT = "cooldown_boot";
+
+    /** Monotonic timestamp (elapsedRealtime) of the last observed user interaction or active media playback. */
+    private static volatile long lastActivityElapsedMs = -1L;
 
     enum VerifyResult {
         OK,
@@ -142,6 +151,38 @@ final class TvLock {
         return hasPin && lockOnBoot && boot >= 0 && boot != handledBoot;
     }
 
+    static int clampAutoLockMinutes(int minutes) {
+        return Math.max(0, Math.min(MAX_AUTO_LOCK_MINUTES, minutes));
+    }
+
+    /**
+     * Whether the TV has exceeded its configured inactivity auto-lock window.
+     * Active media playback pauses the inactivity countdown so a movie is not interrupted mid-watch.
+     */
+    static boolean isInactivityExceeded(boolean hasPin, boolean alreadyLocked, int autoLockMinutes,
+                                        long lastActivityElapsed, long nowElapsed, boolean mediaPlaying) {
+        if (!hasPin || alreadyLocked || autoLockMinutes <= 0 || mediaPlaying) return false;
+        long idleMs = nowElapsed - lastActivityElapsed;
+        return idleMs >= autoLockMinutes * 60_000L;
+    }
+
+    /** True when changing auto-lock from {@code currentMinutes} to {@code targetMinutes} weakens protection. */
+    static boolean isWeakeningAutoLock(int currentMinutes, int targetMinutes) {
+        if (currentMinutes <= 0) return false;
+        if (targetMinutes <= 0) return true;
+        return targetMinutes > currentMinutes;
+    }
+
+    /**
+     * Delay before showing the clock screensaver over the PIN lock screen. Uses the user's configured
+     * screensaver delay when set, or {@link #DEFAULT_LOCK_SCREENSAVER_MINUTES} when Home's idle clock is off.
+     */
+    static long lockScreensaverDelayMs(boolean enabled, int homeIdleClockMinutes) {
+        if (!enabled) return 0L;
+        int minutes = homeIdleClockMinutes > 0 ? homeIdleClockMinutes : DEFAULT_LOCK_SCREENSAVER_MINUTES;
+        return minutes * 60_000L;
+    }
+
     /**
      * Whether a foreground window event from {@code eventPackage} / {@code eventClass} must be covered
      * by the lock screen while the TV is locked. Allows Aurora TV itself plus benign volume and power
@@ -225,6 +266,41 @@ final class TvLock {
         editor.commit();
     }
 
+    static int autoLockMinutes(Context ctx) {
+        if (!hasPin(ctx)) return 0;
+        return clampAutoLockMinutes(prefs(ctx).getInt(KEY_AUTO_LOCK_MINUTES, 0));
+    }
+
+    static void setAutoLockMinutes(Context ctx, int minutes) {
+        prefs(ctx).edit().putInt(KEY_AUTO_LOCK_MINUTES, clampAutoLockMinutes(minutes)).commit();
+        recordActivity();
+    }
+
+    static boolean isLockScreensaverEnabled(Context ctx) {
+        return prefs(ctx).getBoolean(KEY_LOCK_SCREENSAVER, true);
+    }
+
+    static void setLockScreensaverEnabled(Context ctx, boolean enabled) {
+        prefs(ctx).edit().putBoolean(KEY_LOCK_SCREENSAVER, enabled).commit();
+    }
+
+    static long lockScreensaverDelayMs(Context ctx, int homeIdleClockMinutes) {
+        return lockScreensaverDelayMs(isLockScreensaverEnabled(ctx), homeIdleClockMinutes);
+    }
+
+    static void recordActivity() {
+        lastActivityElapsedMs = SystemClock.elapsedRealtime();
+    }
+
+    static long lastActivityElapsedMs() {
+        long seen = lastActivityElapsedMs;
+        if (seen < 0L) {
+            seen = SystemClock.elapsedRealtime();
+            lastActivityElapsedMs = seen;
+        }
+        return seen;
+    }
+
     static boolean setPin(Context ctx, String pin) {
         if (!isValidPin(pin)) return false;
         byte[] saltBytes = new byte[16];
@@ -247,6 +323,7 @@ final class TvLock {
                 .remove(KEY_HASH)
                 .putBoolean(KEY_LOCKED, false)
                 .putBoolean(KEY_LOCK_ON_BOOT, false)
+                .putInt(KEY_AUTO_LOCK_MINUTES, 0)
                 .putInt(KEY_FAILED_ATTEMPTS, 0)
                 .remove(KEY_COOLDOWN_ELAPSED)
                 .remove(KEY_COOLDOWN_WALL)
@@ -268,6 +345,7 @@ final class TvLock {
                 .remove(KEY_COOLDOWN_WALL)
                 .remove(KEY_COOLDOWN_BOOT)
                 .commit();
+        recordActivity();
     }
 
     static long remainingCooldownMs(Context ctx) {

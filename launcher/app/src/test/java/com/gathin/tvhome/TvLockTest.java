@@ -143,4 +143,35 @@ public class TvLockTest {
         assertFalse(TvLock.isDialBackspace(3, TvLock.DIAL_COL_CENTER));
         assertFalse(TvLock.isDialBackspace(0, TvLock.DIAL_COL_RIGHT));
     }
+
+    @Test public void inactivityAutoLockClampsAndHonorsTimeoutAndMediaPlayback() {
+        assertEquals(0, TvLock.clampAutoLockMinutes(-10));
+        assertEquals(60, TvLock.clampAutoLockMinutes(60));
+        assertEquals(TvLock.MAX_AUTO_LOCK_MINUTES, TvLock.clampAutoLockMinutes(9999));
+
+        long hourMs = 60L * 60_000L;
+        assertFalse(TvLock.isInactivityExceeded(false, false, 60, 0L, hourMs, false));
+        assertFalse(TvLock.isInactivityExceeded(true, true, 60, 0L, hourMs, false));
+        assertFalse(TvLock.isInactivityExceeded(true, false, 0, 0L, hourMs, false));
+        assertFalse(TvLock.isInactivityExceeded(true, false, 60, 0L, hourMs - 1L, false));
+        assertTrue(TvLock.isInactivityExceeded(true, false, 60, 0L, hourMs, false));
+        assertTrue(TvLock.isInactivityExceeded(true, false, 60, 10_000L, 10_000L + hourMs + 5_000L, false));
+        assertFalse(TvLock.isInactivityExceeded(true, false, 60, 0L, hourMs * 2L, true));
+    }
+
+    @Test public void weakeningAutoLockRequiresVerificationOnlyWhenRelaxing() {
+        assertFalse(TvLock.isWeakeningAutoLock(0, 60));
+        assertFalse(TvLock.isWeakeningAutoLock(60, 30));
+        assertFalse(TvLock.isWeakeningAutoLock(60, 60));
+        assertTrue(TvLock.isWeakeningAutoLock(60, 120));
+        assertTrue(TvLock.isWeakeningAutoLock(60, 0));
+    }
+
+    @Test public void lockScreensaverDelayUsesConfiguredIdleOrDefault() {
+        assertEquals(0L, TvLock.lockScreensaverDelayMs(false, 5));
+        assertEquals(0L, TvLock.lockScreensaverDelayMs(false, 0));
+        assertEquals(5L * 60_000L, TvLock.lockScreensaverDelayMs(true, 5));
+        assertEquals(TvLock.DEFAULT_LOCK_SCREENSAVER_MINUTES * 60_000L,
+                TvLock.lockScreensaverDelayMs(true, 0));
+    }
 }

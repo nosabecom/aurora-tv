@@ -26,6 +26,7 @@ import java.lang.ref.WeakReference;
 public final class PinLockActivity extends Activity {
 
     static final String EXTRA_MODE = "com.gathin.tvhome.extra.PIN_MODE";
+    static final String EXTRA_AUTO_LOCKED = "com.gathin.tvhome.extra.AUTO_LOCKED";
     static final int MODE_LOCK = 0;
     static final int MODE_SETUP = 1;
     static final int MODE_SETUP_AND_LOCK = 2;
@@ -46,6 +47,7 @@ public final class PinLockActivity extends Activity {
 
     private static final long SUBMIT_DELAY_MS = 130L;
     private static final long ERROR_RESET_MS = 650L;
+    private static final long AUTO_LOCK_SCREENSAVER_GRACE_MS = 15_000L;
 
     private static volatile boolean foreground;
     private static WeakReference<PinLockActivity> activeLock = new WeakReference<>(null);
@@ -79,6 +81,8 @@ public final class PinLockActivity extends Activity {
     private boolean errorShowing;
     private boolean submitting;
     private boolean cooldownActive;
+    private long lockScreensaverDelayMs;
+    private boolean autoLockedGrace;
 
     private final Runnable clearError = () -> {
         errorShowing = false;
@@ -87,6 +91,14 @@ public final class PinLockActivity extends Activity {
     };
 
     private final Runnable submitEntered = this::evaluatePin;
+
+    private final Runnable showLockScreensaver = () -> {
+        if (mode == MODE_LOCK && foreground && TvLock.isLocked(this) && !isFinishing()) {
+            autoLockedGrace = false;
+            startActivity(new Intent(this, ClockActivity.class));
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+        }
+    };
 
     private final Runnable cooldownTick = new Runnable() {
         @Override
@@ -108,8 +120,13 @@ public final class PinLockActivity extends Activity {
     };
 
     static Intent lockIntent(Context ctx) {
+        return lockIntent(ctx, false);
+    }
+
+    static Intent lockIntent(Context ctx, boolean autoLocked) {
         return new Intent(ctx, PinLockActivity.class)
                 .putExtra(EXTRA_MODE, MODE_LOCK)
+                .putExtra(EXTRA_AUTO_LOCKED, autoLocked)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                         | Intent.FLAG_ACTIVITY_SINGLE_TOP
                         | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
@@ -125,6 +142,7 @@ public final class PinLockActivity extends Activity {
 
     /** Called by LockControlReceiver if ADB unlocks or clears the PIN while the lock screen is showing. */
     static void dismissIfUnlocked() {
+        ClockActivity.dismissIfRunning();
         PinLockActivity current = activeLock.get();
         if (current != null && !current.isFinishing()) {
             current.runOnUiThread(() -> {
@@ -197,7 +215,9 @@ public final class PinLockActivity extends Activity {
             foreground = true;
             activeLock = new WeakReference<>(this);
         }
+        lockScreensaverDelayMs = TvLock.lockScreensaverDelayMs(this, Config.load(this).homeIdleClockMinutes);
         syncCooldown();
+        scheduleLockScreensaver();
     }
 
     @Override
@@ -205,6 +225,7 @@ public final class PinLockActivity extends Activity {
         super.onPause();
         if (mode == MODE_LOCK) foreground = false;
         handler.removeCallbacks(cooldownTick);
+        handler.removeCallbacks(showLockScreensaver);
     }
 
     @Override
@@ -219,11 +240,13 @@ public final class PinLockActivity extends Activity {
         handler.removeCallbacks(clearError);
         handler.removeCallbacks(submitEntered);
         handler.removeCallbacks(cooldownTick);
+        handler.removeCallbacks(showLockScreensaver);
         entered.setLength(0);
         pendingPin = null;
         selectedRow = 0;
         errorShowing = false;
         submitting = false;
+        autoLockedGrace = intent != null && intent.getBooleanExtra(EXTRA_AUTO_LOCKED, false);
 
         mode = intent != null ? intent.getIntExtra(EXTRA_MODE, MODE_LOCK) : MODE_LOCK;
         if (mode == MODE_LOCK && !TvLock.isLocked(this)) {
@@ -382,6 +405,12 @@ public final class PinLockActivity extends Activity {
             if (result == TvLock.VerifyResult.OK) {
                 TvLock.unlock(this);
                 foreground = false;
+                handler.removeCallbacks(showLockScreensaver);
+                Intent home = new Intent(Intent.ACTION_MAIN)
+                        .addCategory(Intent.CATEGORY_HOME)
+                        .setPackage(getPackageName())
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                startActivity(home);
                 setResult(RESULT_OK);
                 finish();
                 overridePendingTransition(0, 0);
@@ -494,6 +523,15 @@ public final class PinLockActivity extends Activity {
         }
     }
 
+    private void scheduleLockScreensaver() {
+        handler.removeCallbacks(showLockScreensaver);
+        if (mode != MODE_LOCK || !foreground || lockScreensaverDelayMs <= 0L) return;
+        long delay = autoLockedGrace
+                ? Math.min(lockScreensaverDelayMs, AUTO_LOCK_SCREENSAVER_GRACE_MS)
+                : lockScreensaverDelayMs;
+        handler.postDelayed(showLockScreensaver, delay);
+    }
+
     private void setDialEnabled(boolean enabled) {
         float alpha = enabled ? 1f : 0.35f;
         pinDial.setAlpha(alpha);
@@ -518,6 +556,10 @@ public final class PinLockActivity extends Activity {
                 || code == KeyEvent.KEYCODE_VOLUME_MUTE || code == KeyEvent.KEYCODE_POWER
                 || code == KeyEvent.KEYCODE_SLEEP || code == KeyEvent.KEYCODE_WAKEUP) {
             return super.dispatchKeyEvent(event);
+        }
+        if (mode == MODE_LOCK) {
+            autoLockedGrace = false;
+            scheduleLockScreensaver();
         }
 
         boolean down = event.getAction() == KeyEvent.ACTION_DOWN;

@@ -128,10 +128,30 @@
             android:layout_marginTop="10dp" />
 
         <TextView
+            android:id="@+id/tvLockAutoLockChoice"
+            style="@style/SettingsRow"
+            android:layout_marginTop="10dp" />
+
+        <TextView
+            android:id="@+id/tvLockScreensaverChoice"
+            style="@style/SettingsRow"
+            android:layout_marginTop="10dp" />
+
+        <TextView
             android:id="@+id/tvLockNowChoice"
             style="@style/SettingsRow"
             android:layout_marginTop="10dp"
             android:text="@string/tv_lock_now" />
+
+        <TextView
+            android:id="@+id/screensaverDelayChoice"
+            style="@style/SettingsRow"
+            android:layout_marginTop="28dp" />
+
+        <TextView
+            android:id="@+id/screensaverStyleChoice"
+            style="@style/SettingsRow"
+            android:layout_marginTop="10dp" />
 
         <TextView
             android:id="@+id/followThemeChoice"

@@ -581,7 +581,11 @@ and a wallpaper.
   - **Open on start**, only with `open_on_start_choice`: Off, or an app that opens instead of Home the first
     time Home comes up after the TV starts. Once per boot, so Home and Back still reach the launcher.
   - **TV lock PIN** (Set, Change, Generate random PIN, or Remove), **Lock on startup** (re-locks after every
-    reboot), and **Lock TV now** to immediately lock the TV behind the 4-digit PIN keypad.
+    reboot), **Auto-lock after inactivity** (Off, 15 min, 30 min, 1 hour, 2 hours, or 3 hours), **Screensaver
+    while locked** (shows the clock screensaver over the PIN screen when idle), and **Lock TV now** to
+    immediately lock the TV behind the 4-digit PIN dial.
+  - **Screensaver delay** (Theme default, Off, or 1 to 30 min) and **Screensaver style** (Theme default,
+    Wallpaper, Ambient glow, or Pure black) for the drifting clock screensaver on both Home and the lock screen.
   - **Follow theme (reset on-TV choices)**, which clears every choice above. Pushing or resetting a theme
     clears them too.
   - **Choose default home** opens Android's home picker, and **TV system settings** the TV's own settings

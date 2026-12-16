@@ -10,6 +10,7 @@
   "tile_menu": true,
   "module_cards": true,
   "stock_home_redirect": "com.google.android.apps.tv.launcherx",
+  "restore_key_services": true,
   "key_filter": false,
   "top_menu": false,
   "launcher_settings_button": false,
@@ -22,5 +23,8 @@
   "cinematic_art": 0,
   "sky_intensity": 0,
   "wallpaper_true_color": true,
-  "wallpaper_dim": 20
+  "wallpaper_dim": 20,
+  "home_idle_clock_minutes": 5,
+  "clock_wallpaper": true,
+  "clock_wallpaper_dim": 55
 }
