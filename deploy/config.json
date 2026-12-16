@@ -6,6 +6,11 @@
     "com.disney.disneyplus",
     "com.google.android.youtube.tv"
   ],
+  "hidden_apps": [
+    "com.mediatek.wwtv.tvcenter",
+    "com.mitv.gallery",
+    "com.gathin.tvhome"
+  ],
   "app_library": true,
   "tile_menu": true,
   "module_cards": true,

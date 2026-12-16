@@ -962,6 +962,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             return;
         }
         TvLock.recordActivity();
+        HomeKeyService.endStockHomeVisit();
         restartIdleClock();
         promptsPaused = false;
         if (grid.getAdapter() == null) grid.setAdapter(adapter);   // dropped by onTrimMemory
@@ -1151,6 +1152,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     public void onUserInteraction() {
         super.onUserInteraction();
         TvLock.recordActivity();
+        HomeKeyService.endStockHomeVisit();
         restartIdleClock();
     }
 

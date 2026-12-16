@@ -42,6 +42,31 @@ import java.util.Set;
  */
 public class HomeKeyService extends AccessibilityService {
 
+    private static final long STOCK_VISIT_GRACE_MS = 1_500L;
+    private static volatile boolean stockHomeVisitAllowed;
+    private static volatile long stockHomeVisitStartedMs;
+
+    /** Allows a user-initiated visit to the stock home launcher until leaving for another app, returning Home, sleeping, or locking. */
+    static void allowStockHomeVisit() {
+        stockHomeVisitStartedMs = SystemClock.uptimeMillis();
+        stockHomeVisitAllowed = true;
+    }
+
+    static void endStockHomeVisit() {
+        stockHomeVisitAllowed = false;
+    }
+
+    static boolean shouldEndStockHomeVisit(boolean visitAllowed, long startedUptimeMs, long nowUptimeMs,
+                                           String ownPackage, String stockPkg, String eventPkg, String eventCls) {
+        if (!visitAllowed) return false;
+        if (isPassiveWindowEvent(ownPackage, eventPkg, eventCls)) return false;
+        if (stockPkg != null && stockPkg.equals(eventPkg)) return false;
+        if (eventPkg != null && eventPkg.equals(ownPackage) && nowUptimeMs - startedUptimeMs < STOCK_VISIT_GRACE_MS) {
+            return false;
+        }
+        return true;
+    }
+
     /** restore_key_services was on when the config was read: this helper is noted for ServiceRepair. */
     private boolean repairRecord;
     /** Remote buttons that should open Settings (config.xml, settings_key_scancodes and settings_key_keycodes). */
@@ -118,6 +143,7 @@ public class HomeKeyService extends AccessibilityService {
                 }
                 if (Intent.ACTION_SCREEN_OFF.equals(action)) {
                     dreaming = false;
+                    endStockHomeVisit();
                     return;
                 }
                 if (Intent.ACTION_SCREEN_ON.equals(action) || Intent.ACTION_DREAMING_STOPPED.equals(action)) {
@@ -298,7 +324,7 @@ public class HomeKeyService extends AccessibilityService {
         }
     };
     private final Runnable stockHomeRecheck = () -> {
-        if (TvLock.isLocked(this)) return;
+        if (TvLock.isLocked(this) || stockHomeVisitAllowed) return;
         if (!stockHomePackage.isEmpty() && stockHomePackage.equals(lastWindowPackage)) {
             openHome();
         }
@@ -322,6 +348,7 @@ public class HomeKeyService extends AccessibilityService {
         }
         if (TvLock.isInactivityExceeded(true, false, minutes,
                 TvLock.lastActivityElapsedMs(), SystemClock.elapsedRealtime(), false)) {
+            endStockHomeVisit();
             if (TvLock.lock(this)) openLockScreen(true);
         }
     }
@@ -366,6 +393,7 @@ public class HomeKeyService extends AccessibilityService {
             lastWindowClass = cls == null ? "" : cls;
         }
         if (TvLock.applyLockOnBoot(this)) {
+            endStockHomeVisit();
             if (TvLock.shouldBlockWindow(getPackageName(), pkg, cls, TvLock.isLockScreensaverEnabled(this))) {
                 long now = SystemClock.uptimeMillis();
                 if (now - lastLockLaunchMs >= LOCK_LAUNCH_DEBOUNCE_MS) {
@@ -380,6 +408,11 @@ public class HomeKeyService extends AccessibilityService {
         if (!isPassiveWindowEvent(getPackageName(), pkg, cls)) {
             TvLock.recordActivity();
         }
+        if (shouldEndStockHomeVisit(stockHomeVisitAllowed, stockHomeVisitStartedMs, SystemClock.uptimeMillis(),
+                getPackageName(), stockHomePackage, pkg, cls)) {
+            endStockHomeVisit();
+        }
+        if (stockHomeVisitAllowed) return;
         // stock_home_redirect: keep the stock launcher out of the foreground without disturbing
         // transient shortcut trampolines (e.g. dedicated Netflix/YouTube remote keys).
         if (stockHome.isEmpty() && stockHomePackage.isEmpty()) return;

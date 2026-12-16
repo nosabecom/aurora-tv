@@ -42,10 +42,15 @@ AppAdapter retains the original tiles, with an inset correction for the stable h
 Google TV and setupwraith stay enabled; do not change default-HOME priority, assistant, casting, firmware updates,
 streaming apps, Bluetooth, inputs, keyboard, Play Store/Services or Tailscale.
 
-The package is com.nosabecom.auroratv; original com.gathin.tvhome stays installed for rollback. Both initially
-registered market://launch. A live query found two handlers and Android's ResolverActivity. The duplicate
-AppLaunchActivity in the new package is disabled; the original supplies the unchanged bridge. This removes
-link ambiguity without modifying rollback. Physical OEM shortcut behavior still requires a real remote test.
+The package is com.nosabecom.auroratv; original com.gathin.tvhome stays installed for rollback (and is
+hidden from Aurora TV's grid via hidden_apps while still owning the unchanged market://launch bridge).
+Aurora TV exposes an explicit stock-launcher tile (Google TV) when stock_home_redirect is set so the
+owner can intentionally open Google TV on demand; HomeKeyService temporarily allows that visit and
+re-arms stock-home redirect once the user switches to another app, returns to Aurora TV, sleeps, or locks.
+Both initially registered market://launch. A live query found two handlers and Android's ResolverActivity.
+The duplicate AppLaunchActivity in the new package is disabled; the original supplies the unchanged bridge.
+This removes link ambiguity without modifying rollback. Physical OEM shortcut behavior still requires a real
+remote test.
 
 
 ## Native app-shortcut launches

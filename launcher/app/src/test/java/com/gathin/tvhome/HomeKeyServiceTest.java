@@ -62,4 +62,20 @@ public class HomeKeyServiceTest {
         assertFalse(HomeKeyService.isPassiveWindowEvent(own, own, "com.gathin.tvhome.MainActivity"));
         assertFalse(HomeKeyService.isPassiveWindowEvent(own, "com.netflix.ninja", "com.netflix.ninja.MainActivity"));
     }
+
+    @Test public void stockHomeVisitStaysOpenInsideStockLauncherAndRearmsWhenLeaving() {
+        String own = "com.nosabecom.auroratv";
+        String stock = "com.google.android.apps.tv.launcherx";
+
+        assertFalse(HomeKeyService.shouldEndStockHomeVisit(false, 1_000L, 5_000L, own, stock, "com.netflix.ninja", "Main"));
+        // Stays open inside stock launcher and passive overlays.
+        assertFalse(HomeKeyService.shouldEndStockHomeVisit(true, 1_000L, 5_000L, own, stock, stock, stock + ".home.HomeActivity"));
+        assertFalse(HomeKeyService.shouldEndStockHomeVisit(true, 1_000L, 5_000L, own, stock, "android", "android.widget.Toast$TN"));
+        assertFalse(HomeKeyService.shouldEndStockHomeVisit(true, 1_000L, 5_000L, own, stock, "com.google.android.apps.tv.dreamx", "DreamActivity"));
+        // Brief grace period ignores Aurora TV's own outgoing transition window.
+        assertFalse(HomeKeyService.shouldEndStockHomeVisit(true, 1_000L, 1_500L, own, stock, own, "com.gathin.tvhome.MainActivity"));
+        // Returning to Aurora TV after grace period, or opening another app, re-arms redirect.
+        assertTrue(HomeKeyService.shouldEndStockHomeVisit(true, 1_000L, 4_000L, own, stock, own, "com.gathin.tvhome.MainActivity"));
+        assertTrue(HomeKeyService.shouldEndStockHomeVisit(true, 1_000L, 2_000L, own, stock, "com.netflix.ninja", "com.netflix.ninja.MainActivity"));
+    }
 }

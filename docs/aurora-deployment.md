@@ -24,9 +24,13 @@ has clearance for its glow. Enable wallpaper_true_color for 32-bit decoding; kee
 PNG bytes lossless in wallpaper.png through the protected provider. Personal wallpaper files are not bundled or committed.
 Settings opens Android TV settings directly. The dock remains Netflix, Prime Video, Disney+, YouTube.
 
-The retained baseline package owns market://launch handling; the duplicate AppLaunchActivity is disabled
-only in the new manifest to avoid an ambiguous resolver while both packages stay installed. Do not disable
-or uninstall the baseline package. Physical OEM app-shortcut behavior requires a real remote test.
+The retained baseline package (`com.gathin.tvhome`) stays installed for rollback and owns `market://launch`
+handling, while `deploy/config.json` hides it from Aurora TV's grid via `hidden_apps`. Aurora TV shows an
+explicit stock-launcher tile (Google TV) that temporarily suspends `HomeKeyService`'s redirect for that
+visit and automatically re-arms on app switch, return to Aurora TV, sleep, or lock. The duplicate
+AppLaunchActivity is disabled only in the new manifest to avoid an ambiguous resolver while both packages
+stay installed. Do not disable or uninstall the baseline package. Physical OEM app-shortcut behavior
+requires a real remote test.
 
 
 If native app buttons work from Home but fail inside apps, inspect ActivityTaskManager background-start

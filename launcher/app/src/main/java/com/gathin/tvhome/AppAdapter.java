@@ -64,7 +64,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     }
 
     static final class Entry {
-        static final int APP = 0, HOME_SETTINGS = 1, CARD = 2, EMPTY = 3;
+        static final int APP = 0, HOME_SETTINGS = 1, CARD = 2, EMPTY = 3, STOCK_HOME = 4;
 
         final int kind;
         final String label;
@@ -212,6 +212,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     /** Packages with a leanback entry at the last reload(): their tiles launch with the leanback category. */
     private Set<String> leanbackPackages = new HashSet<>();
     private final boolean showHomeSettings;
+    /** Stock launcher package (config.xml stock_home_redirect): offered as an explicit on-demand tile. */
+    private final String stockHomeRedirect;
     /** Calmer motion for weak GPUs (config.xml, reduced_motion): no overshoot, shorter fades. */
     private final boolean reducedMotion;
     /** The focus zoom may overshoot (config.xml, focus_overshoot). */
@@ -237,6 +239,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         this.animations = cfg.animations;
         this.advancedEffects = cfg.animations && cfg.advancedEffects;
         this.showHomeSettings = cfg.showHomeSettingsShortcut;
+        this.stockHomeRedirect = cfg.stockHomeRedirect;
         this.showLibrary = cfg.appLibrary;
         this.reducedMotion = cfg.reducedMotion;
         this.focusOvershoot = cfg.focusOvershoot;
@@ -312,6 +315,31 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 fresh.add(new Entry(Entry.CARD, label, component, banner, icon, card.caption, card.accent));
             } else {
                 fresh.add(new Entry(label, component, banner, icon));
+            }
+        }
+        // Offer the stock launcher (e.g. Google TV) as an explicit tile when stock_home_redirect is active,
+        // so the owner can intentionally visit it on demand without HomeKeyService bouncing them back.
+        if (!stockHomeRedirect.isEmpty() && !stockHomeRedirect.equals(ctx.getPackageName())
+                && !hidden.contains(stockHomeRedirect) && !removed.contains(stockHomeRedirect)
+                && !tvPackages.contains(stockHomeRedirect)) {
+            Intent homeIntent = new Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_HOME)
+                    .setPackage(stockHomeRedirect);
+            for (ResolveInfo ri : pm.queryIntentActivities(homeIntent, 0)) {
+                if (ri.activityInfo == null || !ri.activityInfo.exported) continue;
+                String pkg = ri.activityInfo.packageName;
+                ComponentName component = new ComponentName(pkg, ri.activityInfo.name);
+                String label = Cards.cleanLabel(
+                        appLabels.containsKey(pkg) ? appLabels.get(pkg) : String.valueOf(ri.loadLabel(pm)), pkg);
+                Drawable banner = null;
+                if (!uniformTiles) {
+                    banner = bundledBanner(appBanners.get(pkg));
+                    if (banner == null) banner = loadBanner(pm, ri);
+                }
+                Drawable icon = banner == null ? ri.loadIcon(pm) : null;
+                if (banner == null && icon == null) icon = ctx.getDrawable(R.drawable.ic_home_settings);
+                fresh.add(new Entry(Entry.STOCK_HOME, label, component, banner, icon, null, 0));
+                break;
             }
         }
         Collections.sort(fresh, (a, b) -> {
@@ -510,6 +538,21 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         if (e.kind == Entry.HOME_SETTINGS) {
             ctx.startActivity(new Intent(ctx, HomeSettingsActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return;
+        }
+        if (e.kind == Entry.STOCK_HOME) {
+            HomeKeyService.allowStockHomeVisit();
+            Intent home = new Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_HOME)
+                    .setComponent(e.component)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            try {
+                ctx.startActivity(home);
+                if (cinematic) LastOpened.record(ctx, e.pkg);
+            } catch (Exception ex) {
+                HomeKeyService.endStockHomeVisit();
+                Toast.makeText(ctx, ctx.getString(R.string.cant_open, e.label), Toast.LENGTH_SHORT).show();
+            }
             return;
         }
         Intent i = new Intent(Intent.ACTION_MAIN)
