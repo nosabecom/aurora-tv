@@ -50,9 +50,11 @@ failure, restore the saved mode with the same set command; do not assume another
 Keep key_filter=false and the original Home redirect. No helper rebind or APK update is needed.
 
 Grant the declared location permission only for the original Wi-Fi name display, as upstream's installer does.
-No WRITE_SECURE_SETTINGS grant to the app is required. Replace only the baseline HomeKeyService entry with
+No WRITE_SECURE_SETTINGS grant to the app is required unless `restore_key_services` is enabled. Replace only the baseline HomeKeyService entry with
 com.nosabecom.auroratv/com.gathin.tvhome.HomeKeyService, preserving all unrelated helpers. Do not run both
-redirectors together. Preserve stock_home_redirect=com.google.android.apps.tv.launcherx and key_filter=false.
+redirectors together. Preserve stock_home_redirect=com.google.android.apps.tv.launcherx; `deploy/config.json`
+enables `key_filter=true` with `app_keys: ["scan:362:lock"]` so the remote's TV icon button (`KEY_PROGRAM`,
+scancode 362) locks the TV immediately without hijacking the native Settings key.
 Never disable Google TV/setupwraith or change network, Tailscale, default-HOME priority or streaming state.
 
 Verify APK hash, static wallpaper, Down/Up/Back/Home navigation, original controls, direct Settings,

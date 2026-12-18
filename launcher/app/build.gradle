@@ -11,8 +11,8 @@ android {
         applicationId 'com.nosabecom.auroratv'
         minSdk 26
         targetSdk 34
-        versionCode 111
-        versionName '1.4.2'
+        versionCode 112
+        versionName '1.4.3'
     }
 
     buildTypes {

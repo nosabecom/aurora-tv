@@ -24,7 +24,10 @@ and scheduled photo jobs are removed during this update. No photos or sharing UR
 ## Firmware and launch paths
 
 HomeKeyService, InputKeyService and RemoteKeys preserve the audited upstream behavior while unlocked,
-including stock_home_redirect=com.google.android.apps.tv.launcherx and key_filter=false. HomeKeyService
+including stock_home_redirect=com.google.android.apps.tv.launcherx. `RemoteKeys` also supports the `"lock"`
+action word so `deploy/config.json` can enable `key_filter=true` and remap the remote's TV icon button
+(`scan:362:lock`, `KEY_PROGRAM`) directly to the full-TV PIN lock while preserving native Settings key
+handling whenever `stock_home_redirect` is active and no custom settings panel/key override is set. HomeKeyService
 also captures alias target activities, retries stock-launcher redirects across unlock/wake transitions,
 and catches non-home Google TV launcher screens after a brief settle window so dedicated Netflix/YouTube
 remote shortcuts remain unaffected while preventing the stock display from taking over. Unlocking

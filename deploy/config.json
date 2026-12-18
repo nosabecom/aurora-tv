@@ -16,7 +16,10 @@
   "module_cards": true,
   "stock_home_redirect": "com.google.android.apps.tv.launcherx",
   "restore_key_services": true,
-  "key_filter": false,
+  "key_filter": true,
+  "app_keys": [
+    "scan:362:lock"
+  ],
   "top_menu": false,
   "launcher_settings_button": false,
   "show_network_pill": true,

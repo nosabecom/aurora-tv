@@ -107,7 +107,8 @@ public class RemoteKeysTest {
         assertEquals("mute", keys.get(190));
         assertEquals("screensaver", keys.get(195));
         assertEquals("sleep", parseHold("hold:190:sleep").get(190));
-        for (String word : new String[] {"back", "home", "recents", "mute", "sleep", "screensaver", "settings", "wifi"}) {
+        assertEquals("lock", RemoteKeys.parseAppScancodes(Arrays.asList("scan:362:lock")).get(362));
+        for (String word : new String[] {"back", "home", "recents", "mute", "sleep", "screensaver", "settings", "wifi", "lock"}) {
             assertTrue(word, RemoteKeys.isAction(word));
         }
         assertFalse(RemoteKeys.isAction("com.netflix.ninja"));
@@ -123,6 +124,7 @@ public class RemoteKeysTest {
         // No lock-screen action before Android 9: the key is consumed and nothing happens.
         assertEquals(0, RemoteKeys.globalAction("sleep", 27));
         assertEquals(0, RemoteKeys.globalAction("mute", 34));
+        assertEquals(0, RemoteKeys.globalAction("lock", 34));
         assertEquals(0, RemoteKeys.globalAction("com.netflix.ninja", 34));
     }
 }

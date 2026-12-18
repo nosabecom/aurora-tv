@@ -78,4 +78,15 @@ public class HomeKeyServiceTest {
         assertTrue(HomeKeyService.shouldEndStockHomeVisit(true, 1_000L, 4_000L, own, stock, own, "com.gathin.tvhome.MainActivity"));
         assertTrue(HomeKeyService.shouldEndStockHomeVisit(true, 1_000L, 2_000L, own, stock, "com.netflix.ninja", "com.netflix.ninja.MainActivity"));
     }
+
+    @Test public void settingsKeyPreservesNativeHandlerWhenStockRedirectIsActive() {
+        int[] none = new int[0];
+        String stock = "com.google.android.apps.tv.launcherx";
+        // KeyEvent.KEYCODE_SETTINGS = 176
+        assertFalse(HomeKeyService.shouldInterceptSettingsKey(176, 0, none, none, false, stock));
+        assertTrue(HomeKeyService.shouldInterceptSettingsKey(176, 0, none, none, true, stock));
+        assertTrue(HomeKeyService.shouldInterceptSettingsKey(176, 0, none, none, false, ""));
+        assertTrue(HomeKeyService.shouldInterceptSettingsKey(83, 0, none, new int[] {83}, false, stock));
+        assertTrue(HomeKeyService.shouldInterceptSettingsKey(0, 384, new int[] {384}, none, false, stock));
+    }
 }

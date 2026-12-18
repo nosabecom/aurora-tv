@@ -251,6 +251,15 @@ public class HomeKeyService extends AccessibilityService {
         return false;
     }
 
+    static boolean shouldInterceptSettingsKey(int keyCode, int scanCode,
+                                              int[] settingsScancodes, int[] settingsKeycodes,
+                                              boolean settingsPanel, String stockHomePackage) {
+        for (int code : settingsScancodes) if (scanCode == code) return true;
+        for (int code : settingsKeycodes) if (keyCode == code) return true;
+        return keyCode == KeyEvent.KEYCODE_SETTINGS
+                && (settingsPanel || stockHomePackage == null || stockHomePackage.isEmpty());
+    }
+
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
         if (TvLock.isLocked(this)) {
@@ -271,7 +280,10 @@ public class HomeKeyService extends AccessibilityService {
         if (RemoteKeys.handle(this, event, appScancodes.get(event.getScanCode()),
                 holdAppScancodes.get(event.getScanCode()))) return true;
         // The stock launcher handled the remote's Settings button; with it disabled the button does nothing.
-        if (isSettingsKey(event)) {
+        // When stock_home_redirect is active (stock/vendor handlers still enabled), preserve native Settings unless
+        // settings_key_panel or explicit settings key mappings are configured.
+        if (shouldInterceptSettingsKey(event.getKeyCode(), event.getScanCode(),
+                settingsScancodes, settingsKeycodes, settingsPanel, stockHomePackage)) {
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
                 Intent open = settingsPanel ? new Intent(this, QuickSettingsActivity.class)
                         : SystemSettings.intent(this, Settings.ACTION_SETTINGS);

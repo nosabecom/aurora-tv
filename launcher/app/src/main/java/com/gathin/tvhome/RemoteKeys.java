@@ -27,7 +27,7 @@ import java.util.function.ToIntFunction;
  * the same for a scancode. One set of maps for both services; whichever filters the key first consumes it.
  * A target of "input:<input id>" switches to that TV input (an HDMI port) instead of opening an app, a target
  * of "inputs" opens the input switcher, for a remote whose source button sends a key Android does not map, and
- * one of the action words (back, home, recents, mute, sleep, screensaver, settings, wifi) does that action.
+ * one of the action words (back, home, recents, mute, sleep, screensaver, settings, wifi, lock) does that action.
  */
 final class RemoteKeys {
 
@@ -179,7 +179,7 @@ final class RemoteKeys {
     static boolean isAction(String target) {
         switch (target) {
             case "back": case "home": case "recents": case "mute": case "sleep":
-            case "screensaver": case "settings": case "wifi":
+            case "screensaver": case "settings": case "wifi": case "lock":
                 return true;
             default:
                 return false;
@@ -214,6 +214,15 @@ final class RemoteKeys {
                 break;
             case "wifi":
                 start(ctx, SystemSettings.intent(ctx, Settings.ACTION_WIFI_SETTINGS));
+                break;
+            case "lock":
+                if (TvLock.hasPin(ctx)) {
+                    HomeKeyService.endStockHomeVisit();
+                    TvLock.lock(ctx);
+                    start(ctx, PinLockActivity.lockIntent(ctx));
+                } else {
+                    start(ctx, PinLockActivity.intentForMode(ctx, PinLockActivity.MODE_SETUP_AND_LOCK));
+                }
                 break;
             default:
                 break;   // "sleep" below Android 9: consumed, nothing to do
