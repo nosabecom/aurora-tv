@@ -48,12 +48,14 @@ public final class LockControlReceiver extends BroadcastReceiver {
             if (!TvLock.setPin(context, pin)) return;
             applyOptions(context, intent);
             if (intent.getBooleanExtra(EXTRA_LOCK, false)) {
+                HomeKeyService.endStockHomeVisit();
                 TvLock.lock(context);
                 showLockScreen(context);
             }
         } else if (ACTION_CONFIGURE.equals(action)) {
             applyOptions(context, intent);
         } else if (ACTION_LOCK.equals(action)) {
+            HomeKeyService.endStockHomeVisit();
             if (TvLock.lock(context)) showLockScreen(context);
         } else if (ACTION_UNLOCK.equals(action)) {
             TvLock.unlock(context);

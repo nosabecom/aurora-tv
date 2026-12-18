@@ -355,15 +355,25 @@ final class TvLock {
                 .remove(KEY_COOLDOWN_WALL)
                 .remove(KEY_COOLDOWN_BOOT)
                 .commit();
+        LockBridgeReceiver.broadcastState(ctx);
     }
 
     static boolean lock(Context ctx) {
+        return lock(ctx, true);
+    }
+
+    static boolean lock(Context ctx, boolean broadcast) {
         if (!hasPin(ctx)) return false;
         prefs(ctx).edit().putBoolean(KEY_LOCKED, true).commit();
+        if (broadcast) LockBridgeReceiver.broadcastState(ctx);
         return true;
     }
 
     static void unlock(Context ctx) {
+        unlock(ctx, true);
+    }
+
+    static void unlock(Context ctx, boolean broadcast) {
         prefs(ctx).edit()
                 .putBoolean(KEY_LOCKED, false)
                 .putInt(KEY_FAILED_ATTEMPTS, 0)
@@ -372,6 +382,7 @@ final class TvLock {
                 .remove(KEY_COOLDOWN_BOOT)
                 .commit();
         recordActivity();
+        if (broadcast) LockBridgeReceiver.broadcastState(ctx);
     }
 
     static long remainingCooldownMs(Context ctx) {
@@ -417,6 +428,7 @@ final class TvLock {
         int handled = p.getInt(KEY_BOOT_HANDLED, -1);
         if (shouldLockForBoot(hasPin(ctx), p.getBoolean(KEY_LOCK_ON_BOOT, false), boot, handled)) {
             p.edit().putInt(KEY_BOOT_HANDLED, boot).putBoolean(KEY_LOCKED, true).commit();
+            LockBridgeReceiver.broadcastState(ctx);
         }
         return isLocked(ctx);
     }

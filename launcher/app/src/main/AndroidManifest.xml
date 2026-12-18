@@ -21,6 +21,11 @@
     <!-- YaOS (Yandex TV OS): HDMI, AV and the tuner all play in com.yandex.tv.live, whose activities require
          this permission (protection level normal, so it is granted at install). Ignored on other TVs. -->
     <uses-permission android:name="yandex.tv.permission.ACCESS_TV_SOURCE" />
+    <!-- Signature-level permission shared with the companion bridge app signed with the same keystore. -->
+    <permission
+        android:name="${applicationId}.permission.LOCK_CONTROL"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="${applicationId}.permission.LOCK_CONTROL" />
 
     <!-- Android 11+ package visibility: lets the launcher list the TV apps it shows as tiles, and the
          apps that declare a module card (docs/specs/card.md). -->
@@ -125,6 +130,17 @@
                 <action android:name="com.gathin.tvhome.action.LOCK" />
                 <action android:name="com.gathin.tvhome.action.UNLOCK" />
                 <action android:name="com.gathin.tvhome.action.CLEAR_PIN" />
+            </intent-filter>
+        </receiver>
+        <!-- Companion bridge IPC; protected by a signature permission so only apps signed with the same keystore can call it. -->
+        <receiver
+            android:name=".LockBridgeReceiver"
+            android:exported="true"
+            android:permission="${applicationId}.permission.LOCK_CONTROL">
+            <intent-filter>
+                <action android:name="com.gathin.tvhome.action.BRIDGE_LOCK" />
+                <action android:name="com.gathin.tvhome.action.BRIDGE_UNLOCK" />
+                <action android:name="com.gathin.tvhome.action.BRIDGE_QUERY_STATE" />
             </intent-filter>
         </receiver>
         <!-- The system input switcher (com.android.tv.action.VIEW_INPUTS), which is what the remote's Input

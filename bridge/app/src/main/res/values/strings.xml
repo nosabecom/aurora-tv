@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Aurora TV Bridge</string>
+    <string name="notification_channel_name">Aurora TV Bridge</string>
+    <string name="notification_channel_description">Keeps the Aurora TV lock state synced with MQTT.</string>
+    <string name="notification_connecting">Connecting to MQTT broker…</string>
+    <string name="notification_connected">Connected to MQTT broker</string>
+    <string name="notification_disconnected">Disconnected — retrying…</string>
+</resources>
