@@ -305,6 +305,11 @@ final class MqttClient {
                         break;
                 }
             }
+            // A disconnect sets closed and writes its last packets under writeLock. Wait for it here,
+            // or the finally block could close the socket before they are sent.
+            synchronized (writeLock) {
+                closed.get();
+            }
         } catch (IOException e) {
             if (!closed.get()) {
                 failure = e;
@@ -371,22 +376,7 @@ final class MqttClient {
      * and for reloads that move to another broker or topic prefix.
      */
     void disconnectGracefully() {
-        if (!closed.compareAndSet(false, true)) {
-            return;
-        }
-        boolean wasConnected = connected.getAndSet(false);
-        stopKeepAlive();
-        if (wasConnected) {
-            try {
-                if (options.willTopic != null && !options.willTopic.isEmpty() && options.willPayload != null) {
-                    writeRaw(MqttPacket.encodePublish(options.willTopic, options.willPayload, true));
-                }
-                writeRaw(MqttPacket.encodeDisconnect());
-            } catch (IOException ignored) {
-                // Socket may already be closing; LWT on the broker covers ungraceful loss.
-            }
-        }
-        closeSocketQuietly();
+        disconnect(true);
     }
 
     /**
@@ -410,18 +400,29 @@ final class MqttClient {
      * can seamlessly reconnect without flashing offline. Only for reconnects to the same destination.
      */
     void disconnectForReload() {
-        if (!closed.compareAndSet(false, true)) {
-            return;
-        }
-        boolean wasConnected = connected.getAndSet(false);
-        stopKeepAlive();
-        if (wasConnected) {
-            try {
-                writeRaw(MqttPacket.encodeDisconnect());
-            } catch (IOException ignored) {
+        disconnect(false);
+    }
+
+    private void disconnect(boolean publishOffline) {
+        synchronized (writeLock) {
+            if (!closed.compareAndSet(false, true)) {
+                return;
             }
+            boolean wasConnected = connected.getAndSet(false);
+            stopKeepAlive();
+            if (wasConnected) {
+                try {
+                    if (publishOffline && options.willTopic != null && !options.willTopic.isEmpty()
+                            && options.willPayload != null) {
+                        writeRaw(MqttPacket.encodePublish(options.willTopic, options.willPayload, true));
+                    }
+                    writeRaw(MqttPacket.encodeDisconnect());
+                } catch (IOException ignored) {
+                    // Socket may already be closing; LWT on the broker covers ungraceful loss.
+                }
+            }
+            closeSocketQuietly();
         }
-        closeSocketQuietly();
     }
 
     void forceClose() {

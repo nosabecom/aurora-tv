@@ -587,6 +587,29 @@ public class MqttClientLoopbackTest {
         assertTrue(rejected.isEmpty());
     }
 
+    @Test
+    public void readerDoesNotCloseTheSocketWhileADisconnectIsStillWriting() throws Exception {
+        // The reader is held in a callback until the disconnect has begun, then leaves its loop at once.
+        // Repeated because the thread timing varies.
+        for (int i = 0; i < 100; i++) {
+            CountDownLatch connected = new CountDownLatch(1);
+            CountDownLatch resumeReader = new CountDownLatch(1);
+            runAgainstBroker(new int[] {0x01, 0x01}, connected, resumeReader, new CopyOnWriteArrayList<>(), in -> {
+                assertEquals("offline", MqttPacket.decodePublish(MqttPacket.readPacket(in)).payloadAsUtf8());
+                assertEquals(MqttPacket.TYPE_DISCONNECT, MqttPacket.readPacket(in).type);
+            }, (client, port) -> {
+                assertTrue("Client did not connect", connected.await(5, TimeUnit.SECONDS));
+                Thread disconnector = new Thread(client::disconnectGracefully, "test-disconnector");
+                disconnector.start();
+                while (client.isConnected()) {
+                    Thread.onSpinWait();
+                }
+                resumeReader.countDown();
+                disconnector.join(3_000);
+            });
+        }
+    }
+
     private interface BrokerStep {
         void run(InputStream in) throws Exception;
     }
@@ -595,14 +618,26 @@ public class MqttClientLoopbackTest {
         void run(MqttClient client, int port) throws Exception;
     }
 
+    private static IOException runAgainstBroker(
+            int[] subAckCodes,
+            CountDownLatch connected,
+            List<String> rejectedTopics,
+            BrokerStep afterSubAck,
+            ClientStep clientStep) throws Exception {
+        return runAgainstBroker(
+                subAckCodes, connected, new CountDownLatch(0), rejectedTopics, afterSubAck, clientStep);
+    }
+
     /**
      * Runs a client that requires the command topic and optionally wants the HA status topic against
-     * a one-connection broker answering SUBSCRIBE with {@code subAckCodes}. Returns the exception
-     * that ended {@code connectAndRun()}, or null.
+     * a one-connection broker answering SUBSCRIBE with {@code subAckCodes}. The client's reader
+     * thread waits for {@code resumeReader} once connected. Returns the exception that ended
+     * {@code connectAndRun()}, or null.
      */
     private static IOException runAgainstBroker(
             int[] subAckCodes,
             CountDownLatch connected,
+            CountDownLatch resumeReader,
             List<String> rejectedTopics,
             BrokerStep afterSubAck,
             ClientStep clientStep) throws Exception {
@@ -648,6 +683,11 @@ public class MqttClientLoopbackTest {
                 @Override
                 public void onConnected() {
                     connected.countDown();
+                    try {
+                        resumeReader.await(5, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
                 }
 
                 @Override
