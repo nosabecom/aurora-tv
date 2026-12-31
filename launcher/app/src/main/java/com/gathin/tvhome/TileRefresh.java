@@ -8,15 +8,28 @@ package com.gathin.tvhome;
  */
 final class TileRefresh {
 
-    enum Action { NOTHING, REFOCUS, REBUILD }
+    enum Action { NOTHING, REFOCUS, ENTER, REBUILD }
 
     private boolean started;
     /** The tiles may not match the installed apps: true until the first build. */
     private boolean stale = true;
     private boolean refocus;
+    /** The tiles were built in onStart and have not had their entrance yet. */
+    private boolean entering;
 
-    void onStart() {
+    /**
+     * Home is about to be visible, which can last without a resume: under a see-through window (a panel, a system
+     * dialog) only onStart runs, and tiles dropped for memory left the screen without a single app until then.
+     *
+     * @param locked the PIN screen is about to cover Home: leave the tiles for the unlock.
+     * @return true when the caller must build the tiles now.
+     */
+    boolean onStart(boolean locked) {
         started = true;
+        if (locked || !stale) return false;
+        stale = false;
+        entering = true;
+        return true;
     }
 
     /** Another app took the screen: its tiles stay, and focus goes back to them on the way in. */
@@ -47,8 +60,10 @@ final class TileRefresh {
 
     /** @param changedMeanwhile PackageManager reports changed packages since the last build (a missed broadcast). */
     Action onResume(boolean changedMeanwhile) {
-        Action action = stale || changedMeanwhile ? Action.REBUILD : refocus ? Action.REFOCUS : Action.NOTHING;
+        Action action = stale || changedMeanwhile ? Action.REBUILD
+                : entering ? Action.ENTER : refocus ? Action.REFOCUS : Action.NOTHING;
         stale = false;
+        entering = false;
         refocus = false;
         return action;
     }

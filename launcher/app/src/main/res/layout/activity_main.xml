@@ -192,14 +192,19 @@
                     android:letterSpacing="0.04"
                     android:textAllCaps="false" />
 
+                <!-- The digits sit below the top buttons, so this row may run under them: with a long network name
+                     the block is narrower than a wide time ("20:08"). Wrapped onto a second line, the clock made
+                     HomeHeader reserve a header so tall that the apps were pushed off the screen. -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginEnd="-120dp"
                     android:orientation="horizontal"
                     android:baselineAligned="true">
 
                     <TextClock
                         android:id="@+id/clock"
+                        android:singleLine="true"
                         android:shadowColor="#B3000000"
                         android:shadowRadius="3"
                         android:shadowDy="1.5"

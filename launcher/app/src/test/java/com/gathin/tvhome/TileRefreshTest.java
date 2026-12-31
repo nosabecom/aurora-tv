@@ -10,17 +10,18 @@ import static org.junit.Assert.assertTrue;
 public class TileRefreshTest {
 
     @Test
-    public void firstResumeBuildsTheTiles() {
+    public void firstStartBuildsTheTilesAndTheResumeOnlyShowsThem() {
         TileRefresh r = new TileRefresh();
-        r.onStart();
-        assertEquals(TileRefresh.Action.REBUILD, r.onResume(false));
+        assertTrue(r.onStart(false));
+        assertEquals(TileRefresh.Action.ENTER, r.onResume(false));
+        assertEquals(TileRefresh.Action.NOTHING, r.onResume(false));
     }
 
     @Test
     public void backFromAnAppWithNothingChangedOnlyRefocuses() {
         TileRefresh r = shown();
         r.onStop();
-        r.onStart();
+        r.onStart(false);
         assertEquals(TileRefresh.Action.REFOCUS, r.onResume(false));
     }
 
@@ -30,10 +31,10 @@ public class TileRefreshTest {
         r.onStop();
         assertFalse(r.onPackagesChanged());
         assertFalse(r.onPackagesChanged());
-        r.onStart();
-        assertEquals(TileRefresh.Action.REBUILD, r.onResume(false));
+        assertTrue(r.onStart(false));
+        assertEquals(TileRefresh.Action.ENTER, r.onResume(false));
         r.onStop();
-        r.onStart();
+        assertFalse(r.onStart(false));
         assertEquals(TileRefresh.Action.REFOCUS, r.onResume(false));
     }
 
@@ -41,7 +42,7 @@ public class TileRefreshTest {
     public void aMissedBroadcastStillRebuilds() {
         TileRefresh r = shown();
         r.onStop();
-        r.onStart();
+        r.onStart(false);
         assertEquals(TileRefresh.Action.REBUILD, r.onResume(true));
     }
 
@@ -65,16 +66,35 @@ public class TileRefreshTest {
         TileRefresh r = shown();
         r.onStop();
         r.onHomeAgain();
-        r.onStart();
+        r.onStart(false);
         assertEquals(TileRefresh.Action.REFOCUS, r.onResume(false));
     }
 
     @Test
-    public void tilesDroppedForMemoryAreRebuiltOnReturn() {
+    public void tilesDroppedForMemoryAreRebuiltAsSoonAsHomeIsVisible() {
+        // Unlocked under a see-through window: onStart runs, onResume does not, and Home had no apps.
         TileRefresh r = shown();
         r.onStop();
         r.invalidate();
-        r.onStart();
+        assertTrue(r.onStart(false));
+        assertEquals(TileRefresh.Action.ENTER, r.onResume(false));
+    }
+
+    @Test
+    public void whileLockedTheTilesWaitForTheUnlock() {
+        TileRefresh r = shown();
+        r.onStop();
+        r.invalidate();
+        assertFalse(r.onStart(true));
+        r.onStop();
+        assertTrue(r.onStart(false));
+        assertEquals(TileRefresh.Action.ENTER, r.onResume(false));
+    }
+
+    @Test
+    public void unlockedWithoutANewStartStillBuildsOnResume() {
+        TileRefresh r = new TileRefresh();
+        assertFalse(r.onStart(true));
         assertEquals(TileRefresh.Action.REBUILD, r.onResume(false));
     }
 
@@ -86,7 +106,7 @@ public class TileRefreshTest {
 
     private static TileRefresh shown() {
         TileRefresh r = new TileRefresh();
-        r.onStart();
+        r.onStart(false);
         r.onResume(false);
         return r;
     }

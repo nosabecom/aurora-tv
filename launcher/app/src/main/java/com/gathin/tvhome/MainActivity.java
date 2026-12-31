@@ -248,6 +248,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private List<Cards.Card> cards = Collections.emptyList();
     /** The grid has been laid out and focused since the last resume; the card prompt waits for this. */
     private boolean tilesReady;
+    /** Home was asked for (the Home key, an unlock): go to the first tile, even if the library button had focus. */
+    private boolean homeRequested;
     private boolean settingsRecreationPending;
     private Dialog cardPrompt;
     /** Set when a decision could not be saved: no more prompts until the next resume, instead of asking in a loop. */
@@ -919,6 +921,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (intent == null || !intent.hasCategory(Intent.CATEGORY_HOME)) return;
         lastFocused = 0;
         lastFocusedKey = adapter.getItemCount() > 0 ? adapter.keyAt(0) : null;
+        homeRequested = true;
+        libraryFocusPending = false;
         if (stopped) {
             tileRefresh.onHomeAgain();
         } else {
@@ -939,7 +943,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             registerReceiver(timeReceiver, timeFilter);
         }
         updateClockVisibility();
-        tileRefresh.onStart();
+        // Here, not only in onResume: under a see-through window Home is on screen without being resumed.
+        if (tileRefresh.onStart(TvLock.isLocked(this))) {
+            // Read before the rebuild unbinds the button, so onResume can still return to it.
+            if (libraryButtonFocused()) libraryFocusPending = true;
+            if (grid.getAdapter() == null) grid.setAdapter(adapter);   // dropped by onTrimMemory
+            reloadTiles();
+        }
     }
 
     @Override
@@ -971,6 +981,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 tilesReady = false;
                 reloadApps(true);
                 break;
+            case ENTER:
+                // Built in onStart: only the entrance and the focus are left.
+                tilesReady = false;
+                reloadApps(true, false);
+                break;
             case REFOCUS:
                 // The same tiles: only the focus goes back, as after a rebuild, without replaying the entrance.
                 tilesReady = false;
@@ -979,6 +994,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             default:
                 break;
         }
+        homeRequested = false;
         if (openLiveTvAfterBoot()) return;
         updateGreeting();
         updateRace();
@@ -1052,10 +1068,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      */
     private void reloadApps(boolean animate, boolean rebuild, boolean entrance) {
         cancelPendingFocusScroll();
-        RecyclerView.ViewHolder footer = grid.findViewHolderForAdapterPosition(adapter.appCount());
-        final boolean restoreLibrary = adapter.isLibraryAt(adapter.appCount()) && footer != null
-                && footer.itemView.findViewById(R.id.btnLibrary) != null
-                && footer.itemView.findViewById(R.id.btnLibrary).hasFocus();
+        final boolean restoreLibrary = !homeRequested && libraryButtonFocused();
         // Capture the app before rebinding can move focus and overwrite its key.
         final String returnKey = lastFocusedKey;
         final int returnSlot = lastFocused;
@@ -1091,6 +1104,14 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             startPendingSettingsReorder();
             showCardPrompt();
         }
+    }
+
+    /** The app library button under the tiles holds focus. */
+    private boolean libraryButtonFocused() {
+        RecyclerView.ViewHolder footer = grid.findViewHolderForAdapterPosition(adapter.appCount());
+        View button = footer == null || !adapter.isLibraryAt(adapter.appCount()) ? null
+                : footer.itemView.findViewById(R.id.btnLibrary);
+        return button != null && button.hasFocus();
     }
 
     /** True when PackageManager reports apps changed since the last rebuild (one binder call). */

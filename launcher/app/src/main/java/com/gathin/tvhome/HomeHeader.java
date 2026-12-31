@@ -79,6 +79,8 @@ final class HomeHeader {
         bp.topMargin = location.top;
         header.removeView(block);
         root.addView(block, bp);
+        // A wide time runs past the block, under the top buttons: without this root cuts its last digit off.
+        root.setClipChildren(false);
         View stats = root.findViewById(R.id.stats);
         header.removeView(stats);
         FrameLayout.LayoutParams statsParams = new FrameLayout.LayoutParams(block.getWidth(), ViewGroup.LayoutParams.WRAP_CONTENT);
