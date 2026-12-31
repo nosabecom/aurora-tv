@@ -531,7 +531,8 @@ public class HomeKeyService extends AccessibilityService {
     private void openLockScreen(boolean autoLocked) {
         try {
             startActivity(PinLockActivity.lockIntent(this, autoLocked));
-        } catch (ActivityNotFoundException | SecurityException ignored) {
+        } catch (ActivityNotFoundException | SecurityException e) {
+            LockLog.failed("opening the lock screen", e);
         }
     }
 

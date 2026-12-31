@@ -104,15 +104,16 @@ public final class LockBridgeReceiver extends BroadcastReceiver {
                     .putExtra(EXTRA_LOCKED, TvLock.isLocked(context))
                     .putExtra(EXTRA_HAS_PIN, TvLock.hasPin(context));
             context.sendBroadcast(stateIntent, permission);
-        } catch (RuntimeException ignored) {
-            // Safe against SecurityException or unmocked Android framework calls in JVM unit tests.
+        } catch (RuntimeException e) {
+            LockLog.failed("sending the lock state to the bridge", e);
         }
     }
 
     private static void showLockScreen(Context ctx) {
         try {
             ctx.startActivity(PinLockActivity.lockIntent(ctx));
-        } catch (ActivityNotFoundException | SecurityException ignored) {
+        } catch (ActivityNotFoundException | SecurityException e) {
+            LockLog.failed("opening the lock screen for the bridge", e);
         }
     }
 
@@ -123,7 +124,8 @@ public final class LockBridgeReceiver extends BroadcastReceiver {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         try {
             ctx.startActivity(home);
-        } catch (ActivityNotFoundException | SecurityException ignored) {
+        } catch (ActivityNotFoundException | SecurityException e) {
+            LockLog.failed("opening Home after a bridge unlock", e);
         }
     }
 }

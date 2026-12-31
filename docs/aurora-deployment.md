@@ -1,6 +1,8 @@
 # Deployment and rollback
 
-Build on the existing Windows build host with its retained signing key, JDK 17, Android SDK 34 and Gradle 8.9:
+Build with JDK 17, Android SDK 34 and Gradle 8.9. The TV only accepts updates signed with the retained debug
+keystore on `shitbook`: re-sign an APK built anywhere else on that machine with `apksigner`. The launcher and
+bridge must share that key.
 
 ```powershell
 .\gradlew.bat --no-daemon --max-workers=2 testReleaseUnitTest lintRelease assembleRelease
@@ -61,14 +63,15 @@ applying this package-only exception:
 This is the system's Display over other apps permission for the stock Google TV package. Verify real
 Netflix → YouTube and YouTube → Netflix shortcut presses afterward. If it does not resolve the traced
 failure, restore the saved mode with the same set command; do not assume another device's prior mode.
-Keep key_filter=false and the original Home redirect. No helper rebind or APK update is needed.
+This exception needs no change to key_filter or the original Home redirect, and no helper rebind or APK update.
 
 Grant the declared location permission only for the original Wi-Fi name display, as upstream's installer does.
 No WRITE_SECURE_SETTINGS grant to the app is required unless `restore_key_services` is enabled. Replace only the baseline HomeKeyService entry with
 com.nosabecom.auroratv/com.gathin.tvhome.HomeKeyService, preserving all unrelated helpers. Do not run both
 redirectors together. Preserve stock_home_redirect=com.google.android.apps.tv.launcherx; `deploy/config.json`
-enables `key_filter=true` with `app_keys: ["scan:362:lock"]` so the remote's TV icon button (`KEY_PROGRAM`,
-scancode 362) locks the TV immediately without hijacking the native Settings key.
+overrides the `config.xml` default (`key_filter=false`) with `key_filter=true` and
+`app_keys: ["scan:362:lock"]` so the remote's TV icon button (`KEY_PROGRAM`, scancode 362) locks the TV
+immediately without hijacking the native Settings key.
 Never disable Google TV/setupwraith or change network, Tailscale, default-HOME priority or streaming state.
 
 Verify APK hash, static wallpaper, Down/Up/Back/Home navigation, original controls, direct Settings,

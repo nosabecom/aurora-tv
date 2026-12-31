@@ -168,10 +168,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_alignParentStart="true"
-                android:layout_toStartOf="@+id/topButtons"
-                android:layout_marginEnd="16dp"
                 android:orientation="vertical">
 
+                <!-- Full width, so a wide time ("20:08", or "12:08" with AM/PM) always fits on one line. Only the
+                     greeting is level with the top buttons: HomeHeader pads its end to stay clear of them. -->
                 <!-- The header texts use gravity left, not start: the launcher lays out left to right
                      (no supportsRtl), and with start a right-to-left script such as Arabic would move to the
                      right edge of these full-width lines instead of staying under the clock. -->
@@ -192,13 +192,9 @@
                     android:letterSpacing="0.04"
                     android:textAllCaps="false" />
 
-                <!-- The digits sit below the top buttons, so this row may run under them: with a long network name
-                     the block is narrower than a wide time ("20:08"). Wrapped onto a second line, the clock made
-                     HomeHeader reserve a header so tall that the apps were pushed off the screen. -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="-120dp"
                     android:orientation="horizontal"
                     android:baselineAligned="true">
 

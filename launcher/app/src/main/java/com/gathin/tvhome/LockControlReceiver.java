@@ -105,7 +105,8 @@ public final class LockControlReceiver extends BroadcastReceiver {
     private static void showLockScreen(Context ctx) {
         try {
             ctx.startActivity(PinLockActivity.lockIntent(ctx));
-        } catch (ActivityNotFoundException | SecurityException ignored) {
+        } catch (ActivityNotFoundException | SecurityException e) {
+            LockLog.failed("opening the lock screen over ADB", e);
         }
     }
 }

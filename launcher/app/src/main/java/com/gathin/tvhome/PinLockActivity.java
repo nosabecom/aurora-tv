@@ -242,7 +242,7 @@ public final class PinLockActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        if (mode == MODE_LOCK) foreground = false;
+        clearForeground();
         handler.removeCallbacks(cooldownTick);
         handler.removeCallbacks(showLockScreensaver);
     }
@@ -250,9 +250,14 @@ public final class PinLockActivity extends Activity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        clearForeground();   // before activeLock is cleared: it checks who owns the flag
         if (activeLock.get() == this) activeLock = new WeakReference<>(null);
-        if (mode == MODE_LOCK) foreground = false;
         super.onDestroy();
+    }
+
+    /** Only the lock screen that set the flag clears it: an older instance can be destroyed after a newer one resumed. */
+    private void clearForeground() {
+        if (mode == MODE_LOCK && activeLock.get() == this) foreground = false;
     }
 
     private void applyMode(Intent intent) {

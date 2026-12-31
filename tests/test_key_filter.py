@@ -40,7 +40,8 @@ class TestKeyFilterWiring(unittest.TestCase):
 
     def test_config_xml_preserves_hisense_key_filter_false(self):
         self.assertIn('<bool name="key_filter">false</bool>', CONFIG_XML,
-                      "Aurora must preserve key_filter false for the supported Hisense firmware")
+                      "config.xml must keep key_filter false as the built-in default; deploy/config.json is what "
+                      "overrides it to true for the remote's lock button")
 
     def test_config_reads_resource_and_theme_override(self):
         self.assertIn('R.bool.key_filter', CONFIG_JAVA,

@@ -1,9 +1,15 @@
 package com.gathin.tvhome;
 
+import android.content.ContextWrapper;
+
 import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 public class LockBridgeReceiverTest {
@@ -62,5 +68,21 @@ public class LockBridgeReceiverTest {
         LockBridgeReceiver receiver = new LockBridgeReceiver();
         receiver.onReceive(null, null);
         LockBridgeReceiver.broadcastState(null);
+    }
+
+    @Test public void refusedStateBroadcastIsReportedNotThrown() {
+        SecurityException refused = new SecurityException("signature mismatch");
+        List<RuntimeException> reported = new ArrayList<>();
+        LockLog.Reporter before = LockLog.reporter;
+        LockLog.reporter = (what, e) -> reported.add(e);
+        try {
+            LockBridgeReceiver.broadcastState(new ContextWrapper(null) {
+                @Override public String getPackageName() { throw refused; }
+            });
+        } finally {
+            LockLog.reporter = before;
+        }
+        assertEquals(1, reported.size());
+        assertSame(refused, reported.get(0));
     }
 }

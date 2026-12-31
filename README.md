@@ -2,14 +2,16 @@
 
 Independent private derivative of CleanYourTV pinned at `86a69372f9886ab6392ad2c3cf95f9a0e1c54644`.
 The original app tiles, Wi-Fi/Inputs/reorder/library controls, and direct system Settings action are preserved.
-A large 150sp clock and time-sensitive greeting sit above the dock. Family photos rotate behind the original
-interface and fill the screen with center cropping; the shuffle history survives app restarts and reboot.
-Photo networking is opt-in using privately provisioned album configuration. No custom app-grid layout is added.
+A large 150sp clock and time-sensitive greeting sit above the dock, over one static local wallpaper, and shrink
+into a compact top-left header while browsing apps. A 4-digit PIN lock covers the whole TV; the optional
+[bridge](bridge/README.md) app connects it to Home Assistant. The launcher itself has no Internet permission, and
+no custom app-grid layout is added.
 
 Application ID: `com.nosabecom.auroratv`. The original `com.gathin.tvhome` package stays installed for rollback.
-Firmware-specific defaults preserve `stock_home_redirect: com.google.android.apps.tv.launcherx` and
-`key_filter: false`. Google TV, setupwraith, streaming apps, assistant, casting, system services and
-Tailscale retain their prior state. See [deployment](docs/aurora-deployment.md) and [audit](docs/aurora-audit.md).
+The provisioned [`deploy/config.json`](deploy/config.json) keeps
+`stock_home_redirect: com.google.android.apps.tv.launcherx` and turns on `key_filter` (`false` in the built-in
+`config.xml`) so the remote's TV icon button can lock the TV. Google TV, setupwraith, streaming apps,
+assistant, casting, system services and Tailscale retain their prior state. See [deployment](docs/aurora-deployment.md) and [audit](docs/aurora-audit.md).
 
 The following is retained upstream documentation; its default package names refer to CleanYourTV.
 

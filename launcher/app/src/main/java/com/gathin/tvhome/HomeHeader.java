@@ -55,6 +55,8 @@ final class HomeHeader {
                 parent.setClipToPadding(false);
             }
         }
+        // The Hebrew layout puts the buttons on the other side and keeps its own block clear of them.
+        if (!root.getResources().getBoolean(R.bool.rtl_menu_bar)) keepClearOfTopButtons();
         initializer = this::initialize;
         if (collapsible) root.getViewTreeObserver().addOnPreDrawListener(initializer);
         root.<View>findViewById(R.id.clock).addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
@@ -63,6 +65,32 @@ final class HomeHeader {
                 render();
             }
         });
+    }
+
+    /** leftBlock spans the header, so its first line has to stay clear of the top buttons by itself. */
+    private void keepClearOfTopButtons() {
+        TextView greeting = root.findViewById(R.id.greeting);
+        if (greeting.getVisibility() == View.GONE) {
+            // show_greeting false: keep the greeting's line empty, or the clock's digits move up to the buttons.
+            View clockRow = (View) root.findViewById(R.id.clock).getParent();
+            ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) clockRow.getLayoutParams();
+            params.topMargin = greeting.getLineHeight();
+            clockRow.setLayoutParams(params);
+            return;
+        }
+        // The buttons change width while Home is open (the network name), so follow them.
+        root.<View>findViewById(R.id.topButtons).addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int padding = greetingEndPadding(header.getWidth(), l, Math.round(16 * density));
+            if (padding == greeting.getPaddingRight()) return;
+            // Posted: a layout requested from inside a layout pass can be dropped.
+            greeting.post(() -> greeting.setPadding(greeting.getPaddingLeft(), greeting.getPaddingTop(),
+                    padding, greeting.getPaddingBottom()));
+        });
+    }
+
+    /** End padding that stops the full-width greeting {@code gap} before the top buttons. */
+    static int greetingEndPadding(int headerWidth, int buttonsLeft, int gap) {
+        return Math.max(0, headerWidth - buttonsLeft + gap);
     }
 
     private boolean initialize() {
@@ -79,8 +107,6 @@ final class HomeHeader {
         bp.topMargin = location.top;
         header.removeView(block);
         root.addView(block, bp);
-        // A wide time runs past the block, under the top buttons: without this root cuts its last digit off.
-        root.setClipChildren(false);
         View stats = root.findViewById(R.id.stats);
         header.removeView(stats);
         FrameLayout.LayoutParams statsParams = new FrameLayout.LayoutParams(block.getWidth(), ViewGroup.LayoutParams.WRAP_CONTENT);
