@@ -11,6 +11,20 @@ components remain under com.gathin.tvhome. Use explicit new package/components, 
 to upstream. Do not run the HOME/debloat installer on this firmware. Keep device/host identifiers, ADB port,
 keys and private recovery records outside Git. Coordinate exclusive TV ownership and announce interruptions.
 
+### Live-TV ADB safety guardrails
+
+- **Coordinate exclusive TV ownership first.** Before any live-TV ADB interaction (connecting, probing,
+  installing, pushing config, inspecting logs, or restarting), confirm exclusive TV ownership with the user
+  and announce any interruption. Never interact with a live TV during active playback without an agreed window.
+- **Forbid `adb connect` from unrequested hosts.** Never run `adb connect` (or any ADB connection attempt) to
+  the TV from any host the user did not explicitly request. Connecting from an unrequested or unauthorized host
+  triggers Android's `UsbDebuggingActivity` authorization dialog on screen and can stack prompts over active TV
+  playback. Only connect from the host explicitly requested by the user.
+- **Forbid unconfirmed `input keyevent` or UI dismissal commands.** Never inject `input keyevent` (including
+  `BACK`/keycode `4`, `HOME`/keycode `3`, or any other synthetic key/UI event) or UI dismissal commands onto
+  the live TV without explicit user confirmation. If an unexpected prompt or dialog appears, stop and ask the
+  user instead of injecting keys to dismiss it.
+
 Provision deploy/config.json and a single private local wallpaper.png (existing JPG themes remain supported) through the permission-protected
 <applicationId>.theme provider. Rotation is disabled. Before updating a photo-enabled build, remove its
 internal photos.json through the old provider and cancel its own JobScheduler jobs 4101/4102. The new build
