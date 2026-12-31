@@ -5,6 +5,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import org.junit.Test;
 
+import java.util.Arrays;
+import java.util.Collections;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
@@ -87,5 +90,47 @@ public class BridgeConfigTest {
         assertEquals(16_000L, MqttClient.nextBackoffMs(8_000L));
         assertEquals(30_000L, MqttClient.nextBackoffMs(16_000L));
         assertEquals(30_000L, MqttClient.nextBackoffMs(30_000L));
+    }
+
+    @Test
+    public void multiHostParsingDeduplicationAndCandidateOrdering() {
+        BridgeConfig cfg = new BridgeConfig(
+                " 192.168.1.50 , 100.64.0.10; 192.168.1.50  broker.lan ",
+                1883,
+                "u",
+                "p",
+                "aurora-tv",
+                true);
+        assertEquals(Arrays.asList("192.168.1.50", "100.64.0.10", "broker.lan"), cfg.brokerHosts);
+        assertEquals("192.168.1.50,100.64.0.10,broker.lan", cfg.brokerHost);
+        assertEquals("192.168.1.50", cfg.primaryBrokerHost());
+
+        assertEquals(
+                Arrays.asList("192.168.1.50", "100.64.0.10", "broker.lan"),
+                cfg.candidateHosts("", ""));
+
+        assertEquals(
+                Arrays.asList("100.64.0.10", "192.168.1.50", "broker.lan", "192.168.1.99"),
+                cfg.candidateHosts("100.64.0.10", "192.168.1.99"));
+
+        assertEquals(
+                Arrays.asList("192.168.1.99", "192.168.1.50", "100.64.0.10", "broker.lan"),
+                cfg.candidateHosts("192.168.1.99", "192.168.1.99"));
+
+        // Unknown preferred host is ignored.
+        assertEquals(
+                Arrays.asList("192.168.1.50", "100.64.0.10", "broker.lan"),
+                cfg.candidateHosts("10.0.0.1", ""));
+
+        assertEquals(Collections.emptyList(), BridgeConfig.parseBrokerHosts(" , ;  "));
+    }
+
+    @Test
+    public void haStatusOnlineParsing() {
+        assertTrue(BridgeConfig.isHaStatusOnline("online"));
+        assertTrue(BridgeConfig.isHaStatusOnline(" ONLINE \n"));
+        assertFalse(BridgeConfig.isHaStatusOnline("offline"));
+        assertFalse(BridgeConfig.isHaStatusOnline(""));
+        assertFalse(BridgeConfig.isHaStatusOnline(null));
     }
 }

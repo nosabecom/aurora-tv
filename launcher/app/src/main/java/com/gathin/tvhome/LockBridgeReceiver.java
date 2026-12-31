@@ -2,6 +2,7 @@ package com.gathin.tvhome;
 
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 
@@ -10,7 +11,9 @@ import android.content.Intent;
  * ({@code <applicationId>.bridge}) signed with the same keystore.
  *
  * Allows the bridge to lock, unlock, and query Aurora TV's lock state without granting Aurora TV
- * {@code INTERNET} permission or any network access.
+ * {@code INTERNET} permission or any network access. Outbound state broadcasts target the bridge's
+ * manifest receiver explicitly with {@link Intent#FLAG_INCLUDE_STOPPED_PACKAGES} so Aurora TV can
+ * automatically resurrect the bridge even after an LMKD kill or a manual Force Stop.
  */
 public final class LockBridgeReceiver extends BroadcastReceiver {
     static final String ACTION_BRIDGE_LOCK = "com.gathin.tvhome.action.BRIDGE_LOCK";
@@ -39,6 +42,12 @@ public final class LockBridgeReceiver extends BroadcastReceiver {
         return appPackage + ".bridge";
     }
 
+    static String bridgeReceiverClass(String appPackage) {
+        String pkg = bridgePackage(appPackage);
+        if (pkg.isEmpty()) return "";
+        return pkg + ".LockStateReceiver";
+    }
+
     static String controlPermission(String appPackage) {
         if (appPackage == null || appPackage.isEmpty()) return "";
         return appPackage + ".permission.LOCK_CONTROL";
@@ -55,7 +64,9 @@ public final class LockBridgeReceiver extends BroadcastReceiver {
             case LOCK:
                 HomeKeyService.endStockHomeVisit();
                 if (TvLock.lock(context, false)) {
-                    showLockScreen(context);
+                    if (!HomeKeyService.requestLockScreenFromBridge()) {
+                        showLockScreen(context);
+                    }
                 }
                 broadcastState(context);
                 break;
@@ -64,7 +75,9 @@ public final class LockBridgeReceiver extends BroadcastReceiver {
                 TvLock.unlock(context, false);
                 PinLockActivity.dismissIfUnlocked();
                 if (shouldBringHomeOnUnlock(wasLocked)) {
-                    bringHomeToFront(context);
+                    if (!HomeKeyService.requestHomeFromBridge()) {
+                        bringHomeToFront(context);
+                    }
                 }
                 broadcastState(context);
                 break;
@@ -83,9 +96,11 @@ public final class LockBridgeReceiver extends BroadcastReceiver {
             String appPkg = context.getPackageName();
             if (appPkg == null || appPkg.isEmpty()) return;
             String targetPkg = bridgePackage(appPkg);
+            String receiverCls = bridgeReceiverClass(appPkg);
             String permission = controlPermission(appPkg);
             Intent stateIntent = new Intent(ACTION_LOCK_STATE_CHANGED)
-                    .setPackage(targetPkg)
+                    .setComponent(new ComponentName(targetPkg, receiverCls))
+                    .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
                     .putExtra(EXTRA_LOCKED, TvLock.isLocked(context))
                     .putExtra(EXTRA_HAS_PIN, TvLock.hasPin(context));
             context.sendBroadcast(stateIntent, permission);

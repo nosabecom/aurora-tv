@@ -6,7 +6,8 @@ import android.content.Intent;
 import android.util.Log;
 
 /**
- * Starts {@link BridgeService} on boot and package upgrade when configured and enabled.
+ * Starts {@link BridgeService} and schedules the persisted watchdog on boot and package upgrade
+ * when configured and enabled.
  */
 public final class BootReceiver extends BroadcastReceiver {
 
@@ -25,9 +26,11 @@ public final class BootReceiver extends BroadcastReceiver {
         BridgeConfig config = BridgeConfig.load(context);
         if (!config.isActive()) {
             Log.i(TAG, "Skipping auto-start on " + action + " (" + config.summary() + ")");
+            BridgeWatchdogJobService.cancelAll(context);
             return;
         }
-        Log.i(TAG, "Starting BridgeService on " + action);
+        Log.i(TAG, "Starting BridgeService and watchdog on " + action);
+        BridgeWatchdogJobService.ensureScheduled(context);
         BridgeService.startOrReload(context);
     }
 }

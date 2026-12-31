@@ -22,11 +22,13 @@ Release APK output: `bridge/app/build/outputs/apk/release/app-release.apk`.
 
 ### Configure and start
 
+`broker_host` (or `broker_hosts`) accepts a single host or a comma-separated failover list in priority order (for example, LAN IP first, Tailscale IP fallback). If all configured hosts fail in a round, the bridge automatically probes LAN mDNS (`_home-assistant._tcp.`) to recover a changed DHCP address.
+
 ```bash
 adb shell am broadcast \
   -n com.nosabecom.auroratv.bridge/.BridgeConfigReceiver \
   -a com.nosabecom.auroratv.bridge.action.CONFIGURE \
-  --es broker_host "<host>" \
+  --es broker_host "<lan-host>,<tailscale-host>" \
   --ei broker_port 1883 \
   --es username "<user>" \
   --es password "<password>" \

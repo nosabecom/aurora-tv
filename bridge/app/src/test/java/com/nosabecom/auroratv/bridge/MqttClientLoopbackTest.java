@@ -10,7 +10,9 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -189,6 +191,154 @@ public class MqttClientLoopbackTest {
             assertEquals("aurora-tv/lock/state=LOCKED", published.get(2));
             assertEquals("offline", lastOfflinePayload.get());
             assertTrue(sawDisconnect.get());
+        }
+    }
+
+    @Test
+    public void multiTopicSubscribeEarlyRetainedPublishPingNowAndCleanReload() throws Exception {
+        CountDownLatch connectedLatch = new CountDownLatch(1);
+        CountDownLatch pingRespHandled = new CountDownLatch(1);
+        CountDownLatch birthReceived = new CountDownLatch(1);
+        CountDownLatch serverDone = new CountDownLatch(1);
+        AtomicReference<Throwable> serverError = new AtomicReference<>();
+        AtomicReference<MqttClient> clientRef = new AtomicReference<>();
+        List<String> subscribedTopics = new CopyOnWriteArrayList<>();
+        List<String> receivedEvents = new CopyOnWriteArrayList<>();
+        AtomicReference<Boolean> sawDisconnectOnly = new AtomicReference<>(false);
+
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            server.setSoTimeout(5_000);
+            int port = server.getLocalPort();
+
+            Thread brokerThread = new Thread(() -> {
+                try (Socket s = server.accept()) {
+                    s.setSoTimeout(5_000);
+                    InputStream in = s.getInputStream();
+                    OutputStream out = s.getOutputStream();
+
+                    // 1. CONNECT -> CONNACK
+                    MqttPacket.RawPacket connectPkt = MqttPacket.readPacket(in);
+                    assertEquals(MqttPacket.TYPE_CONNECT, connectPkt.type);
+                    out.write(new byte[] {(byte) 0x20, 0x02, 0x00, 0x00});
+                    out.flush();
+
+                    // 2. Multi-topic SUBSCRIBE
+                    MqttPacket.RawPacket subPkt = MqttPacket.readPacket(in);
+                    assertEquals(MqttPacket.TYPE_SUBSCRIBE, subPkt.type);
+                    int subId = MqttPacket.readUint16(subPkt.body, 0);
+                    int offset = 2;
+                    while (offset < subPkt.body.length) {
+                        int len = MqttPacket.readUint16(subPkt.body, offset);
+                        offset += 2;
+                        subscribedTopics.add(new String(subPkt.body, offset, len, StandardCharsets.UTF_8));
+                        offset += len + 1;
+                    }
+
+                    // Send an early retained PUBLISH before SUBACK (legal in MQTT 3.1.1)
+                    out.write(MqttPacket.encodePublish(
+                            BridgeConfig.HA_STATUS_TOPIC,
+                            "online".getBytes(StandardCharsets.UTF_8),
+                            0,
+                            true,
+                            0));
+                    // Then send SUBACK with two QoS 1 grants
+                    out.write(new byte[] {
+                            (byte) 0x90, 0x04,
+                            (byte) ((subId >> 8) & 0xFF), (byte) (subId & 0xFF),
+                            0x01, 0x01
+                    });
+                    out.flush();
+
+                    // 3. Wait for active PINGREQ triggered by pingNow() and reply PINGRESP
+                    MqttPacket.RawPacket pingPkt = MqttPacket.readPacket(in);
+                    assertEquals(MqttPacket.TYPE_PINGREQ, pingPkt.type);
+                    out.write(MqttPacket.encodePingResp());
+                    out.flush();
+                    pingRespHandled.countDown();
+
+                    // 4. Send non-retained HA birth message
+                    out.write(MqttPacket.encodePublish(
+                            BridgeConfig.HA_STATUS_TOPIC,
+                            "online".getBytes(StandardCharsets.UTF_8),
+                            0,
+                            false,
+                            0));
+                    out.flush();
+
+                    // 5. Expect DISCONNECT directly (no offline availability publish on reload)
+                    MqttPacket.RawPacket discPkt = MqttPacket.readPacket(in);
+                    assertEquals(MqttPacket.TYPE_DISCONNECT, discPkt.type);
+                    sawDisconnectOnly.set(true);
+                } catch (Throwable t) {
+                    serverError.set(t);
+                } finally {
+                    serverDone.countDown();
+                }
+            }, "mock-mqtt-broker-resilience");
+            brokerThread.start();
+
+            MqttClient.Options opts = new MqttClient.Options(
+                    "127.0.0.1",
+                    port,
+                    BridgeConfig.DEFAULT_CLIENT_ID,
+                    "u",
+                    "p",
+                    "aurora-tv/availability",
+                    "offline",
+                    60,
+                    3_000,
+                    Arrays.asList("aurora-tv/lock/set", BridgeConfig.HA_STATUS_TOPIC));
+
+            MqttClient client = new MqttClient(opts, new MqttClient.Listener() {
+                @Override
+                public void onConnected() {
+                    connectedLatch.countDown();
+                }
+
+                @Override
+                public void onMessage(String topic, String payload) {
+                    onMessage(topic, payload, false);
+                }
+
+                @Override
+                public void onMessage(String topic, String payload, boolean retain) {
+                    receivedEvents.add(topic + ":" + payload + ":" + retain);
+                    if (!retain && BridgeConfig.HA_STATUS_TOPIC.equals(topic)) {
+                        birthReceived.countDown();
+                    }
+                }
+
+                @Override
+                public void onDisconnected(Throwable cause) {
+                }
+            });
+            clientRef.set(client);
+
+            Thread clientThread = new Thread(() -> {
+                try {
+                    client.connectAndRun();
+                } catch (IOException e) {
+                    serverError.compareAndSet(null, e);
+                }
+            }, "test-mqtt-client-resilience");
+            clientThread.start();
+
+            assertTrue("Client did not connect", connectedLatch.await(5, TimeUnit.SECONDS));
+            client.pingNow();
+            assertTrue("Broker did not observe PINGREQ", pingRespHandled.await(5, TimeUnit.SECONDS));
+            assertTrue("Client did not receive live HA birth", birthReceived.await(5, TimeUnit.SECONDS));
+            client.disconnectForReload();
+
+            assertTrue("Mock broker did not finish", serverDone.await(5, TimeUnit.SECONDS));
+            clientThread.join(3_000);
+            brokerThread.join(3_000);
+
+            assertNull("Unexpected error: " + serverError.get(), serverError.get());
+            assertEquals(Arrays.asList("aurora-tv/lock/set", BridgeConfig.HA_STATUS_TOPIC), subscribedTopics);
+            assertEquals(
+                    Arrays.asList("homeassistant/status:online:true", "homeassistant/status:online:false"),
+                    receivedEvents);
+            assertTrue(sawDisconnectOnly.get());
         }
     }
 }

@@ -41,10 +41,14 @@ public class LockBridgeReceiverTest {
     @Test public void bridgePackageAndPermissionDeriveFromApplicationId() {
         assertEquals("com.nosabecom.auroratv.bridge",
                 LockBridgeReceiver.bridgePackage("com.nosabecom.auroratv"));
+        assertEquals("com.nosabecom.auroratv.bridge.LockStateReceiver",
+                LockBridgeReceiver.bridgeReceiverClass("com.nosabecom.auroratv"));
         assertEquals("com.nosabecom.auroratv.permission.LOCK_CONTROL",
                 LockBridgeReceiver.controlPermission("com.nosabecom.auroratv"));
         assertEquals("", LockBridgeReceiver.bridgePackage(""));
         assertEquals("", LockBridgeReceiver.bridgePackage(null));
+        assertEquals("", LockBridgeReceiver.bridgeReceiverClass(""));
+        assertEquals("", LockBridgeReceiver.bridgeReceiverClass(null));
         assertEquals("", LockBridgeReceiver.controlPermission(""));
         assertEquals("", LockBridgeReceiver.controlPermission(null));
     }

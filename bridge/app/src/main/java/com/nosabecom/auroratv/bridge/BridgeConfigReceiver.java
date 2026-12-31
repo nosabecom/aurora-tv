@@ -34,9 +34,13 @@ public final class BridgeConfigReceiver extends BroadcastReceiver {
 
     private static void handleConfigure(Context context, Intent intent) {
         BridgeConfig existing = BridgeConfig.load(context);
+        boolean hasHostExtra = intent.hasExtra(BridgeConfig.KEY_BROKER_HOSTS)
+                || intent.hasExtra(BridgeConfig.KEY_BROKER_HOST);
         BridgeConfig updated;
-        if (intent.hasExtra(BridgeConfig.KEY_BROKER_HOST)) {
-            String host = intent.getStringExtra(BridgeConfig.KEY_BROKER_HOST);
+        if (hasHostExtra) {
+            String host = intent.hasExtra(BridgeConfig.KEY_BROKER_HOSTS)
+                    ? intent.getStringExtra(BridgeConfig.KEY_BROKER_HOSTS)
+                    : intent.getStringExtra(BridgeConfig.KEY_BROKER_HOST);
             int port = intent.hasExtra(BridgeConfig.KEY_BROKER_PORT)
                     ? intent.getIntExtra(BridgeConfig.KEY_BROKER_PORT, BridgeConfig.DEFAULT_PORT)
                     : BridgeConfig.DEFAULT_PORT;
@@ -75,6 +79,7 @@ public final class BridgeConfigReceiver extends BroadcastReceiver {
         Log.i(TAG, "Updated bridge configuration: " + updated.summary());
 
         if (updated.isActive()) {
+            BridgeWatchdogJobService.ensureScheduled(context);
             BridgeService.startOrReload(context);
         } else {
             BridgeService.requestStop(context);
@@ -87,12 +92,14 @@ public final class BridgeConfigReceiver extends BroadcastReceiver {
         if (instance != null) {
             instance.logStatus();
             if (config.isActive()) {
+                BridgeWatchdogJobService.ensureScheduled(context);
                 BridgeService.requestStatusRefresh(context);
             }
         } else {
             Log.i(TAG, "Status: stopped | " + config.summary());
             if (config.isActive()) {
                 Log.i(TAG, "Bridge is enabled but stopped; starting service");
+                BridgeWatchdogJobService.ensureScheduled(context);
                 BridgeService.startOrReload(context);
             }
         }

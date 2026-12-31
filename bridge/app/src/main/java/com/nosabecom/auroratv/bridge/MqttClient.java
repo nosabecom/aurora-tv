@@ -8,6 +8,9 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -17,20 +20,26 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Lightweight, thread-safe MQTT 3.1.1 TCP client with LWT, keepalive PINGREQ/PINGRESP,
- * QoS 0/1 incoming PUBLISH handling (with PUBACK), and graceful offline disconnect.
+ * Lightweight, thread-safe MQTT 3.1.1 TCP client with LWT, monotonic keepalive PINGREQ/PINGRESP,
+ * active socket probing ({@link #pingNow()}), multi-topic subscribe, QoS 0/1 incoming PUBLISH
+ * handling (with PUBACK), and graceful offline/reload disconnect.
  */
 final class MqttClient {
 
-    static final int DEFAULT_KEEP_ALIVE_SECONDS = 45;
-    static final int DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
+    static final int DEFAULT_KEEP_ALIVE_SECONDS = 60;
+    static final int DEFAULT_CONNECT_TIMEOUT_MS = 4_000;
     static final long MIN_BACKOFF_MS = 2_000L;
     static final long MAX_BACKOFF_MS = 30_000L;
+    private static final long PROBE_TIMEOUT_MS = 5_000L;
 
     interface Listener {
         void onConnected();
 
         void onMessage(String topic, String payload);
+
+        default void onMessage(String topic, String payload, boolean retain) {
+            onMessage(topic, payload);
+        }
 
         void onDisconnected(Throwable cause);
     }
@@ -45,7 +54,7 @@ final class MqttClient {
         final String willPayload;
         final int keepAliveSeconds;
         final int connectTimeoutMs;
-        final String subscribeTopic;
+        final List<String> subscribeTopics;
 
         Options(
                 String host,
@@ -58,6 +67,32 @@ final class MqttClient {
                 int keepAliveSeconds,
                 int connectTimeoutMs,
                 String subscribeTopic) {
+            this(
+                    host,
+                    port,
+                    clientId,
+                    username,
+                    password,
+                    willTopic,
+                    willPayload,
+                    keepAliveSeconds,
+                    connectTimeoutMs,
+                    (subscribeTopic == null || subscribeTopic.isEmpty())
+                            ? Collections.emptyList()
+                            : Collections.singletonList(subscribeTopic));
+        }
+
+        Options(
+                String host,
+                int port,
+                String clientId,
+                String username,
+                String password,
+                String willTopic,
+                String willPayload,
+                int keepAliveSeconds,
+                int connectTimeoutMs,
+                List<String> subscribeTopics) {
             this.host = host;
             this.port = port;
             this.clientId = clientId;
@@ -67,7 +102,15 @@ final class MqttClient {
             this.willPayload = willPayload;
             this.keepAliveSeconds = keepAliveSeconds;
             this.connectTimeoutMs = connectTimeoutMs;
-            this.subscribeTopic = subscribeTopic;
+            List<String> clean = new ArrayList<>();
+            if (subscribeTopics != null) {
+                for (String t : subscribeTopics) {
+                    if (t != null && !t.trim().isEmpty()) {
+                        clean.add(t.trim());
+                    }
+                }
+            }
+            this.subscribeTopics = Collections.unmodifiableList(clean);
         }
     }
 
@@ -77,12 +120,12 @@ final class MqttClient {
     private final AtomicBoolean connected = new AtomicBoolean(false);
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final AtomicInteger nextPacketId = new AtomicInteger(1);
-    private final AtomicLong awaitingPingSinceMs = new AtomicLong(0L);
+    private final AtomicLong awaitingPingSinceNanos = new AtomicLong(0L);
 
     private volatile Socket socket;
     private volatile OutputStream outputStream;
-    private ScheduledExecutorService keepAliveExecutor;
-    private ScheduledFuture<?> keepAliveFuture;
+    private volatile ScheduledExecutorService keepAliveExecutor;
+    private volatile ScheduledFuture<?> keepAliveFuture;
 
     MqttClient(Options options, Listener listener) {
         this.options = options;
@@ -95,7 +138,7 @@ final class MqttClient {
 
     /**
      * Connects, authenticates, subscribes, notifies {@link Listener#onConnected()}, and blocks
-     * reading incoming packets until the connection drops or {@link #disconnectGracefully()} is called.
+     * reading incoming packets until the connection drops or a disconnect method is called.
      */
     void connectAndRun() throws IOException {
         if (closed.get()) {
@@ -104,8 +147,9 @@ final class MqttClient {
         Socket s = new Socket();
         this.socket = s;
         s.setTcpNoDelay(true);
+        s.setKeepAlive(true);
         s.connect(new InetSocketAddress(options.host, options.port), options.connectTimeoutMs);
-        int readTimeoutMs = Math.max(15_000, options.keepAliveSeconds * 1_500);
+        int readTimeoutMs = Math.max(20_000, options.keepAliveSeconds * 1_500);
         s.setSoTimeout(readTimeoutMs);
 
         InputStream in = new BufferedInputStream(s.getInputStream());
@@ -131,19 +175,48 @@ final class MqttClient {
         MqttPacket.RawPacket connAckRaw = MqttPacket.readPacket(in);
         MqttPacket.ConnAck connAck = MqttPacket.decodeConnAck(connAckRaw);
         if (connAck.returnCode != MqttPacket.CONNACK_ACCEPTED) {
+            closeSocketQuietly();
             throw new IOException("MQTT broker rejected CONNECT with code " + connAck.returnCode);
         }
 
-        if (options.subscribeTopic != null && !options.subscribeTopic.isEmpty()) {
+        List<MqttPacket.PublishMessage> earlyPublishes = new ArrayList<>();
+        if (!options.subscribeTopics.isEmpty()) {
             int subId = allocatePacketId();
-            writeRaw(MqttPacket.encodeSubscribe(subId, options.subscribeTopic, 1));
-            MqttPacket.RawPacket subAckRaw = MqttPacket.readPacket(in);
-            MqttPacket.SubAck subAck = MqttPacket.decodeSubAck(subAckRaw);
+            writeRaw(MqttPacket.encodeSubscribe(subId, options.subscribeTopics, 1));
+            MqttPacket.SubAck subAck = null;
+            // Brokers may deliver retained PUBLISH packets before SUBACK; buffer and dispatch after connect.
+            for (int attempts = 0; attempts < 16 && subAck == null; attempts++) {
+                MqttPacket.RawPacket pkt = MqttPacket.readPacket(in);
+                if (pkt.type == MqttPacket.TYPE_SUBACK) {
+                    subAck = MqttPacket.decodeSubAck(pkt);
+                } else if (pkt.type == MqttPacket.TYPE_PUBLISH) {
+                    MqttPacket.PublishMessage msg = MqttPacket.decodePublish(pkt);
+                    if (msg.qos == 1) {
+                        writeRaw(MqttPacket.encodePubAck(msg.packetId));
+                    }
+                    earlyPublishes.add(msg);
+                } else {
+                    closeSocketQuietly();
+                    throw new IOException("Expected SUBACK, got packet type " + pkt.type);
+                }
+            }
+            if (subAck == null) {
+                closeSocketQuietly();
+                throw new IOException("Did not receive SUBACK for packet ID " + subId);
+            }
             if (subAck.packetId != subId) {
+                closeSocketQuietly();
                 throw new IOException("SUBACK packet ID mismatch: expected " + subId + ", got " + subAck.packetId);
             }
-            if (subAck.returnCodes.length == 0 || subAck.returnCodes[0] == MqttPacket.SUBACK_FAILURE) {
-                throw new IOException("MQTT broker rejected SUBSCRIBE to " + options.subscribeTopic);
+            if (subAck.returnCodes.length < options.subscribeTopics.size()) {
+                closeSocketQuietly();
+                throw new IOException("MQTT broker returned incomplete SUBACK");
+            }
+            for (int i = 0; i < options.subscribeTopics.size(); i++) {
+                if (subAck.returnCodes[i] == MqttPacket.SUBACK_FAILURE) {
+                    closeSocketQuietly();
+                    throw new IOException("MQTT broker rejected SUBSCRIBE to " + options.subscribeTopics.get(i));
+                }
             }
         }
 
@@ -158,6 +231,13 @@ final class MqttClient {
 
         Throwable failure = null;
         try {
+            for (MqttPacket.PublishMessage msg : earlyPublishes) {
+                if (closed.get()) {
+                    break;
+                }
+                listener.onMessage(msg.topic, msg.payloadAsUtf8(), msg.retain);
+            }
+
             while (!closed.get()) {
                 MqttPacket.RawPacket pkt = MqttPacket.readPacket(in);
                 switch (pkt.type) {
@@ -166,11 +246,11 @@ final class MqttClient {
                         if (msg.qos == 1) {
                             writeRaw(MqttPacket.encodePubAck(msg.packetId));
                         }
-                        listener.onMessage(msg.topic, msg.payloadAsUtf8());
+                        listener.onMessage(msg.topic, msg.payloadAsUtf8(), msg.retain);
                         break;
                     }
                     case MqttPacket.TYPE_PINGRESP:
-                        awaitingPingSinceMs.set(0L);
+                        awaitingPingSinceNanos.set(0L);
                         break;
                     case MqttPacket.TYPE_SUBACK:
                     case MqttPacket.TYPE_PUBACK:
@@ -198,6 +278,51 @@ final class MqttClient {
         writeRaw(MqttPacket.encodePublish(topic, payload, retain));
     }
 
+    /**
+     * Actively probes the current TCP connection with a PINGREQ and closes the socket quickly
+     * if no PINGRESP arrives within {@link #PROBE_TIMEOUT_MS}. Used after sleep/wake or network
+     * interface changes to detect half-open sockets immediately instead of waiting for keepalive.
+     */
+    void pingNow() {
+        ScheduledExecutorService exec = keepAliveExecutor;
+        if (!isConnected() || exec == null || exec.isShutdown()) {
+            return;
+        }
+        try {
+            exec.execute(() -> {
+                if (!isConnected()) {
+                    return;
+                }
+                long sentNanos = System.nanoTime();
+                // Non-zero sentinel so awaitingPingSinceNanos == 0 always means "not awaiting".
+                long stamp = sentNanos == 0L ? 1L : sentNanos;
+                awaitingPingSinceNanos.compareAndSet(0L, stamp);
+                try {
+                    writeRaw(MqttPacket.encodePingReq());
+                } catch (IOException e) {
+                    closeSocketQuietly();
+                    return;
+                }
+                ScheduledExecutorService currentExec = keepAliveExecutor;
+                if (currentExec != null && !currentExec.isShutdown()) {
+                    try {
+                        currentExec.schedule(() -> {
+                            long waiting = awaitingPingSinceNanos.get();
+                            if (waiting != 0L && elapsedMsSince(waiting) >= PROBE_TIMEOUT_MS) {
+                                closeSocketQuietly();
+                            }
+                        }, PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+                    } catch (RuntimeException ignored) {
+                    }
+                }
+            });
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    /**
+     * Publishes the offline availability payload and sends MQTT DISCONNECT. Used for explicit stops.
+     */
     void disconnectGracefully() {
         if (!closed.compareAndSet(false, true)) {
             return;
@@ -217,6 +342,25 @@ final class MqttClient {
         closeSocketQuietly();
     }
 
+    /**
+     * Sends MQTT DISCONNECT without publishing an offline availability payload, so config reloads
+     * can seamlessly reconnect without flashing offline.
+     */
+    void disconnectForReload() {
+        if (!closed.compareAndSet(false, true)) {
+            return;
+        }
+        boolean wasConnected = connected.getAndSet(false);
+        stopKeepAlive();
+        if (wasConnected) {
+            try {
+                writeRaw(MqttPacket.encodeDisconnect());
+            } catch (IOException ignored) {
+            }
+        }
+        closeSocketQuietly();
+    }
+
     void forceClose() {
         closed.set(true);
         connected.set(false);
@@ -228,9 +372,9 @@ final class MqttClient {
         if (options.keepAliveSeconds <= 0) {
             return;
         }
-        // Ping comfortably inside the keepalive window (e.g., every 30s for 45s keepalive).
-        long intervalSeconds = Math.max(5L, (options.keepAliveSeconds * 2L) / 3L);
-        long pingTimeoutMs = Math.max(10_000L, options.keepAliveSeconds * 500L);
+        // Ping every ~1/3 of keepalive (20s for 60s keepalive -> multiple chances before 90s broker LWT).
+        long intervalSeconds = Math.max(5L, options.keepAliveSeconds / 3L);
+        long pingTimeoutMs = Math.min(15_000L, Math.max(5_000L, options.keepAliveSeconds * 250L));
         keepAliveExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "aurora-mqtt-ping");
             t.setDaemon(true);
@@ -240,14 +384,15 @@ final class MqttClient {
             if (!isConnected()) {
                 return;
             }
-            long waitingSince = awaitingPingSinceMs.get();
-            long now = System.currentTimeMillis();
-            if (waitingSince > 0L && (now - waitingSince) >= pingTimeoutMs) {
+            long waitingSince = awaitingPingSinceNanos.get();
+            if (waitingSince != 0L && elapsedMsSince(waitingSince) >= pingTimeoutMs) {
                 closeSocketQuietly();
                 return;
             }
             try {
-                awaitingPingSinceMs.compareAndSet(0L, now);
+                long nowNanos = System.nanoTime();
+                long stamp = nowNanos == 0L ? 1L : nowNanos;
+                awaitingPingSinceNanos.compareAndSet(0L, stamp);
                 writeRaw(MqttPacket.encodePingReq());
             } catch (IOException e) {
                 closeSocketQuietly();
@@ -297,6 +442,10 @@ final class MqttClient {
             return 1;
         }
         return id;
+    }
+
+    private static long elapsedMsSince(long startNanos) {
+        return Math.max(0L, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
     }
 
     static long nextBackoffMs(long currentBackoffMs) {

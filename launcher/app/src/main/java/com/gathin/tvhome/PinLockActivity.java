@@ -227,10 +227,12 @@ public final class PinLockActivity extends Activity {
             }
             foreground = true;
             activeLock = new WeakReference<>(this);
+            LockBridgeReceiver.broadcastState(this);
         } else if (TvLock.isLocked(this)) {
             applyMode(lockIntent(this));
             foreground = true;
             activeLock = new WeakReference<>(this);
+            LockBridgeReceiver.broadcastState(this);
         }
         lockScreensaverDelayMs = TvLock.lockScreensaverDelayMs(this, Config.load(this).homeIdleClockMinutes);
         syncCooldown();

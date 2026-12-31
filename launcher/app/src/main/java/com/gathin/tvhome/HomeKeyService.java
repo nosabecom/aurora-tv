@@ -43,8 +43,25 @@ import java.util.Set;
 public class HomeKeyService extends AccessibilityService {
 
     private static final long STOCK_VISIT_GRACE_MS = 1_500L;
+    private static volatile HomeKeyService activeInstance;
     private static volatile boolean stockHomeVisitAllowed;
     private static volatile long stockHomeVisitStartedMs;
+
+    /** Launches the lock screen from the bound AccessibilityService so remote LOCK bypasses BAL limits. */
+    static boolean requestLockScreenFromBridge() {
+        HomeKeyService service = activeInstance;
+        if (service == null) return false;
+        service.handler.post(() -> service.openLockScreen(false));
+        return true;
+    }
+
+    /** Brings Aurora Home to front from the bound AccessibilityService so remote UNLOCK dismisses dreams/apps. */
+    static boolean requestHomeFromBridge() {
+        HomeKeyService service = activeInstance;
+        if (service == null) return false;
+        service.handler.post(service::openHome);
+        return true;
+    }
 
     /** Allows a user-initiated visit to the stock home launcher until leaving for another app, returning Home, sleeping, or locking. */
     static void allowStockHomeVisit() {
@@ -100,6 +117,7 @@ public class HomeKeyService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
+        activeInstance = this;
         settingsScancodes = getResources().getIntArray(R.array.settings_key_scancodes);
         // The service is directBootAware: Android 11 skips a service that is not while the user is still
         // locked at boot, writes accessibility_enabled=0 and, on TCL G03 firmware, never binds it after the
@@ -148,6 +166,7 @@ public class HomeKeyService extends AccessibilityService {
                 }
                 if (Intent.ACTION_SCREEN_ON.equals(action) || Intent.ACTION_DREAMING_STOPPED.equals(action)) {
                     if (Intent.ACTION_DREAMING_STOPPED.equals(action)) dreaming = false;
+                    sendBridgeHeartbeatNow();
                     checkInactivityLock();
                     if (TvLock.applyLockOnBoot(HomeKeyService.this)) {
                         if (!PinLockActivity.isForeground() && !ClockActivity.isForeground() && !dreaming) {
@@ -180,6 +199,7 @@ public class HomeKeyService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        if (activeInstance == this) activeInstance = null;
         handler.removeCallbacksAndMessages(null);
         stopWaitingForUnlock();
         unregisterScreenReceiver();
@@ -227,6 +247,7 @@ public class HomeKeyService extends AccessibilityService {
             setServiceInfo(info);
         }
         registerScreenReceiver();
+        sendBridgeHeartbeatNow();
         TvLock.recordActivity();
         handler.removeCallbacks(inactivityCheck);
         handler.postDelayed(inactivityCheck, INACTIVITY_POLL_MS);
@@ -325,8 +346,10 @@ public class HomeKeyService extends AccessibilityService {
     private static final long STOCK_HOME_RECHECK_MS = 350L;
     private static final long STOCK_PKG_SETTLE_MS = 450L;
     private static final long INACTIVITY_POLL_MS = 30_000L;
+    private static final long BRIDGE_HEARTBEAT_MS = 5 * 60_000L;
     private long lastLockLaunchMs;
     private long lastStockHomeRedirectMs;
+    private long lastBridgeHeartbeatElapsedMs;
     private final Runnable lockRecheck = () -> {
         boolean onAllowedDream = TvLock.isLockScreensaverEnabled(this)
                 && (dreaming || TvLock.isAllowedScreensaverWindow(lastWindowPackage, lastWindowClass));
@@ -344,10 +367,23 @@ public class HomeKeyService extends AccessibilityService {
     private final Runnable inactivityCheck = new Runnable() {
         @Override
         public void run() {
+            maybeSendBridgeHeartbeat();
             checkInactivityLock();
             handler.postDelayed(this, INACTIVITY_POLL_MS);
         }
     };
+
+    private void sendBridgeHeartbeatNow() {
+        lastBridgeHeartbeatElapsedMs = SystemClock.elapsedRealtime();
+        LockBridgeReceiver.broadcastState(this);
+    }
+
+    private void maybeSendBridgeHeartbeat() {
+        long now = SystemClock.elapsedRealtime();
+        if (lastBridgeHeartbeatElapsedMs == 0L || now - lastBridgeHeartbeatElapsedMs >= BRIDGE_HEARTBEAT_MS) {
+            sendBridgeHeartbeatNow();
+        }
+    }
 
     private void checkInactivityLock() {
         if (!TvLock.hasPin(this) || TvLock.isLocked(this)) return;

@@ -6,6 +6,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * Minimal, self-contained MQTT 3.1.1 packet encoder and decoder.
@@ -191,16 +193,25 @@ final class MqttPacket {
     }
 
     static byte[] encodeSubscribe(int packetId, String topicFilter, int qos) {
+        return encodeSubscribe(packetId, Collections.singletonList(topicFilter), qos);
+    }
+
+    static byte[] encodeSubscribe(int packetId, List<String> topicFilters, int qos) {
         if (packetId < 1 || packetId > 65535) {
             throw new IllegalArgumentException("Invalid MQTT packetId: " + packetId);
         }
         if (qos < 0 || qos > 2) {
             throw new IllegalArgumentException("Invalid MQTT QoS: " + qos);
         }
-        ByteArrayOutputStream body = new ByteArrayOutputStream(topicFilter.length() + 5);
+        if (topicFilters == null || topicFilters.isEmpty()) {
+            throw new IllegalArgumentException("topicFilters must not be empty");
+        }
+        ByteArrayOutputStream body = new ByteArrayOutputStream(64);
         writeUint16(body, packetId);
-        writeUtf8(body, topicFilter);
-        body.write(qos);
+        for (String filter : topicFilters) {
+            writeUtf8(body, filter);
+            body.write(qos);
+        }
         // MQTT 3.1.1 requires reserved fixed-header flags 0b0010 for SUBSCRIBE.
         return wrapPacket(TYPE_SUBSCRIBE, 0x02, body.toByteArray());
     }

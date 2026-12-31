@@ -11,20 +11,28 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.net.ConnectivityManager;
+import android.net.LinkProperties;
 import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.util.Log;
 
 import java.io.IOException;
-import java.util.concurrent.ExecutorService;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Foreground service maintaining a persistent outbound MQTT 3.1.1 connection to the broker
- * and bridging lock commands and state with Aurora TV via signature-protected broadcasts.
+ * Resilient foreground service maintaining a persistent outbound MQTT 3.1.1 connection
+ * with multi-host failover (LAN + Tailscale + mDNS discovery fallback), VPN-aware network
+ * monitoring, wake/doze probing, Home Assistant birth republishing, and JobScheduler watchdog.
  */
 public final class BridgeService extends Service {
 
@@ -32,6 +40,8 @@ public final class BridgeService extends Service {
 
     private static final String CHANNEL_ID = "aurora_tv_bridge";
     private static final int NOTIFICATION_ID = 4101;
+    private static final long NSD_DISCOVERY_TIMEOUT_MS = 2_500L;
+    private static final long INITIAL_STATE_RETRY_DELAY_MS = 5_000L;
 
     static final String ACTION_START_OR_RELOAD = "com.nosabecom.auroratv.bridge.internal.START_OR_RELOAD";
     static final String ACTION_STOP_SERVICE = "com.nosabecom.auroratv.bridge.internal.STOP";
@@ -46,15 +56,20 @@ public final class BridgeService extends Service {
     private final AtomicBoolean networkWakePending = new AtomicBoolean(false);
     private final AtomicBoolean reloadRequested = new AtomicBoolean(false);
 
-    private ExecutorService ioExecutor;
+    private ScheduledExecutorService ioExecutor;
     private Thread workerThread;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback networkCallback;
     private BroadcastReceiver dynamicLockStateReceiver;
     private boolean dynamicReceiverRegistered;
+    private BroadcastReceiver powerWakeReceiver;
+    private boolean powerReceiverRegistered;
 
     private volatile BridgeConfig activeConfig;
     private volatile MqttClient activeClient;
+    private volatile String activeHost = "";
+    private volatile String lastWorkingHost = "";
+    private volatile String discoveredLanHost = "";
     private volatile String connectionStatus = "stopped";
 
     private boolean hasKnownState;
@@ -80,6 +95,7 @@ public final class BridgeService extends Service {
     }
 
     static void requestStop(Context context) {
+        BridgeWatchdogJobService.cancelAll(context);
         BridgeService instance = activeInstance;
         if (instance != null) {
             instance.initiateGracefulStop();
@@ -100,7 +116,8 @@ public final class BridgeService extends Service {
         try {
             context.startForegroundService(intent);
         } catch (RuntimeException e) {
-            Log.w(TAG, "Could not start foreground service for " + intent.getAction(), e);
+            Log.w(TAG, "Could not start foreground service for " + intent.getAction() + "; scheduling watchdog kick", e);
+            BridgeWatchdogJobService.scheduleImmediateKick(context);
         }
     }
 
@@ -108,13 +125,14 @@ public final class BridgeService extends Service {
     public void onCreate() {
         super.onCreate();
         activeInstance = this;
-        ioExecutor = Executors.newSingleThreadExecutor(r -> {
+        ioExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "aurora-bridge-io");
             t.setDaemon(true);
             return t;
         });
         ensureNotificationChannel();
         registerDynamicLockStateReceiver();
+        registerPowerWakeReceiver();
         registerNetworkCallback();
     }
 
@@ -124,6 +142,7 @@ public final class BridgeService extends Service {
         BridgeConfig config = BridgeConfig.load(this);
 
         if (ACTION_STOP_SERVICE.equals(action)) {
+            BridgeWatchdogJobService.cancelAll(this);
             startForegroundWithText(getString(R.string.notification_disconnected));
             initiateGracefulStop();
             return START_NOT_STICKY;
@@ -131,12 +150,14 @@ public final class BridgeService extends Service {
 
         if (!config.isActive()) {
             Log.i(TAG, "Bridge disabled or unconfigured (" + config.summary() + "); stopping service");
+            BridgeWatchdogJobService.cancelAll(this);
             startForegroundWithText(getString(R.string.notification_disconnected));
             initiateGracefulStop();
             return START_NOT_STICKY;
         }
 
         activeConfig = config;
+        BridgeWatchdogJobService.ensureScheduled(this);
         startForegroundWithText(statusNotificationText());
 
         if (ACTION_STATE_UPDATE.equals(action) && intent != null && intent.hasExtra(LockIpc.EXTRA_LOCKED)) {
@@ -153,16 +174,32 @@ public final class BridgeService extends Service {
             startWorkerLoop();
         } else if (ACTION_START_OR_RELOAD.equals(action)) {
             reloadRequested.set(true);
+            lastWorkingHost = "";
+            discoveredLanHost = "";
             MqttClient client = activeClient;
-            if (client != null) {
-                ioExecutor.execute(client::disconnectGracefully);
+            if (client != null && ioExecutor != null && !ioExecutor.isShutdown()) {
+                ioExecutor.execute(client::disconnectForReload);
             }
             wakeWorker();
         } else if (ACTION_STATUS_REFRESH.equals(action)) {
-            wakeWorker();
+            MqttClient client = activeClient;
+            if (client != null && client.isConnected()) {
+                client.pingNow();
+            } else {
+                networkWakePending.set(true);
+                wakeWorker();
+            }
         }
 
         return START_STICKY;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        if (BridgeConfig.load(this).isActive()) {
+            BridgeWatchdogJobService.ensureScheduled(this);
+        }
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override
@@ -170,7 +207,9 @@ public final class BridgeService extends Service {
         running.set(false);
         activeInstance = null;
         connectionStatus = "stopped";
+        activeHost = "";
         unregisterNetworkCallback();
+        unregisterPowerWakeReceiver();
         unregisterDynamicLockStateReceiver();
 
         MqttClient client = activeClient;
@@ -214,6 +253,39 @@ public final class BridgeService extends Service {
         }
     }
 
+    void ensureConnectedSoon() {
+        if (!running.get()) {
+            return;
+        }
+        MqttClient client = activeClient;
+        if (client == null || !client.isConnected()) {
+            Log.i(TAG, "Heartbeat from Aurora TV while disconnected; triggering immediate reconnect");
+            networkWakePending.set(true);
+            wakeWorker();
+        }
+    }
+
+    void onWatchdogTick() {
+        if (!running.get()) {
+            return;
+        }
+        MqttClient client = activeClient;
+        if (client != null && client.isConnected()) {
+            client.pingNow();
+            boolean stateKnown;
+            synchronized (stateLock) {
+                stateKnown = hasKnownState;
+            }
+            if (!stateKnown) {
+                LockIpc.sendQueryState(this);
+            }
+        } else {
+            Log.i(TAG, "Watchdog tick: disconnected; triggering immediate reconnect");
+            networkWakePending.set(true);
+            wakeWorker();
+        }
+    }
+
     void logStatus() {
         BridgeConfig cfg = activeConfig != null ? activeConfig : BridgeConfig.load(this);
         String stateText;
@@ -222,13 +294,18 @@ public final class BridgeService extends Service {
                     ? (BridgeConfig.statePayload(lastLocked) + " (has_pin=" + lastHasPin + ")")
                     : "unknown";
         }
-        Log.i(TAG, "Status: " + connectionStatus + " | lock=" + stateText + " | " + cfg.summary());
+        String activeText = activeHost.isEmpty() ? "<none>" : activeHost;
+        Log.i(TAG, "Status: " + connectionStatus
+                + " | active_host=" + activeText
+                + " | lock=" + stateText
+                + " | " + cfg.summary());
         updateNotification(statusNotificationText());
     }
 
     private void initiateGracefulStop() {
         running.set(false);
         connectionStatus = "stopping";
+        activeHost = "";
         MqttClient client = activeClient;
         activeClient = null;
         wakeWorker();
@@ -260,61 +337,29 @@ public final class BridgeService extends Service {
 
             reloadRequested.set(false);
             networkWakePending.set(false);
-            connectionStatus = "connecting";
-            updateNotification(getString(R.string.notification_connecting));
 
-            MqttClient.Options opts = new MqttClient.Options(
-                    cfg.brokerHost,
-                    cfg.brokerPort,
-                    BridgeConfig.DEFAULT_CLIENT_ID,
-                    cfg.username,
-                    cfg.password,
-                    cfg.availabilityTopic(),
-                    BridgeConfig.AVAILABILITY_OFFLINE,
-                    MqttClient.DEFAULT_KEEP_ALIVE_SECONDS,
-                    MqttClient.DEFAULT_CONNECT_TIMEOUT_MS,
-                    cfg.commandTopic());
+            List<String> candidates = new ArrayList<>(cfg.candidateHosts(lastWorkingHost, discoveredLanHost));
+            boolean roundConnected = false;
 
-            MqttClient client = new MqttClient(opts, new MqttClient.Listener() {
-                @Override
-                public void onConnected() {
-                    connectionStatus = "connected";
-                    Log.i(TAG, "Connected to MQTT broker " + cfg.brokerHost + ":" + cfg.brokerPort);
-                    updateNotification(getString(R.string.notification_connected));
-                    onMqttConnected(cfg);
+            for (String host : candidates) {
+                if (!running.get() || reloadRequested.get()) {
+                    break;
                 }
-
-                @Override
-                public void onMessage(String topic, String payload) {
-                    onMqttMessage(cfg, topic, payload);
+                if (attemptHostConnection(cfg, host)) {
+                    roundConnected = true;
+                    break;
                 }
+            }
 
-                @Override
-                public void onDisconnected(Throwable cause) {
-                    if (cause != null) {
-                        Log.w(TAG, "Disconnected from MQTT broker: " + cause.getMessage());
-                    } else {
-                        Log.i(TAG, "Disconnected from MQTT broker");
+            if (!roundConnected && running.get() && !reloadRequested.get()) {
+                String found = LanBrokerDiscovery.discoverHomeAssistantHost(this, NSD_DISCOVERY_TIMEOUT_MS);
+                if (found != null && !found.isEmpty()) {
+                    discoveredLanHost = found;
+                    if (!candidates.contains(found) && running.get() && !reloadRequested.get()) {
+                        if (attemptHostConnection(cfg, found)) {
+                            roundConnected = true;
+                        }
                     }
-                    if (running.get()) {
-                        connectionStatus = "disconnected";
-                        updateNotification(getString(R.string.notification_disconnected));
-                    }
-                }
-            });
-
-            activeClient = client;
-            boolean connectedAtLeastOnce = false;
-            try {
-                client.connectAndRun();
-                connectedAtLeastOnce = true;
-            } catch (IOException e) {
-                Log.w(TAG, "MQTT connection failed (" + cfg.brokerHost + ":" + cfg.brokerPort + "): " + e.getMessage());
-            } catch (RuntimeException e) {
-                Log.e(TAG, "Unexpected MQTT loop error", e);
-            } finally {
-                if (activeClient == client) {
-                    activeClient = null;
                 }
             }
 
@@ -322,7 +367,7 @@ public final class BridgeService extends Service {
                 break;
             }
 
-            if (connectedAtLeastOnce || reloadRequested.get() || networkWakePending.get()) {
+            if (roundConnected || reloadRequested.get() || networkWakePending.get()) {
                 backoffMs = MqttClient.MIN_BACKOFF_MS;
             }
 
@@ -330,6 +375,12 @@ public final class BridgeService extends Service {
                 continue;
             }
 
+            if (!roundConnected) {
+                // Re-evaluate configured priority order (e.g. primary LAN first) on next round.
+                lastWorkingHost = "";
+            }
+
+            activeHost = "";
             connectionStatus = "disconnected";
             updateNotification(getString(R.string.notification_disconnected));
             Log.i(TAG, "Reconnecting to MQTT broker in " + (backoffMs / 1000L) + "s");
@@ -351,11 +402,106 @@ public final class BridgeService extends Service {
         stopSelf();
     }
 
+    private boolean attemptHostConnection(BridgeConfig cfg, String host) {
+        activeHost = host;
+        connectionStatus = "connecting";
+        updateNotification(getString(R.string.notification_connecting_host, host));
+
+        AtomicBoolean connectedThisAttempt = new AtomicBoolean(false);
+        List<String> topics = Arrays.asList(cfg.commandTopic(), BridgeConfig.HA_STATUS_TOPIC);
+        MqttClient.Options opts = new MqttClient.Options(
+                host,
+                cfg.brokerPort,
+                BridgeConfig.DEFAULT_CLIENT_ID,
+                cfg.username,
+                cfg.password,
+                cfg.availabilityTopic(),
+                BridgeConfig.AVAILABILITY_OFFLINE,
+                MqttClient.DEFAULT_KEEP_ALIVE_SECONDS,
+                MqttClient.DEFAULT_CONNECT_TIMEOUT_MS,
+                topics);
+
+        MqttClient client = new MqttClient(opts, new MqttClient.Listener() {
+            @Override
+            public void onConnected() {
+                connectedThisAttempt.set(true);
+                activeHost = host;
+                lastWorkingHost = host;
+                connectionStatus = "connected";
+                Log.i(TAG, "Connected to MQTT broker " + host + ":" + cfg.brokerPort);
+                updateNotification(getString(R.string.notification_connected_host, host));
+                onMqttConnected(cfg);
+            }
+
+            @Override
+            public void onMessage(String topic, String payload) {
+                onMqttMessage(cfg, topic, payload, false);
+            }
+
+            @Override
+            public void onMessage(String topic, String payload, boolean retain) {
+                onMqttMessage(cfg, topic, payload, retain);
+            }
+
+            @Override
+            public void onDisconnected(Throwable cause) {
+                if (cause != null) {
+                    Log.w(TAG, "Disconnected from MQTT broker (" + host + "): " + cause.getMessage());
+                } else {
+                    Log.i(TAG, "Disconnected from MQTT broker (" + host + ")");
+                }
+                if (running.get()) {
+                    activeHost = "";
+                    connectionStatus = "disconnected";
+                    updateNotification(getString(R.string.notification_disconnected));
+                }
+            }
+        });
+
+        activeClient = client;
+        try {
+            client.connectAndRun();
+        } catch (IOException e) {
+            Log.w(TAG, "MQTT connection failed (" + host + ":" + cfg.brokerPort + "): " + e.getMessage());
+        } catch (RuntimeException e) {
+            Log.e(TAG, "Unexpected MQTT loop error (" + host + ")", e);
+        } finally {
+            if (activeClient == client) {
+                activeClient = null;
+            }
+        }
+        return connectedThisAttempt.get();
+    }
+
     private void onMqttConnected(BridgeConfig cfg) {
         synchronized (stateLock) {
             publishedStateOnCurrentConnection = false;
         }
-        ioExecutor.execute(() -> {
+        publishBootstrapAndQueryState(cfg);
+        ScheduledExecutorService exec = ioExecutor;
+        if (exec != null && !exec.isShutdown()) {
+            try {
+                exec.schedule(() -> {
+                    boolean known;
+                    synchronized (stateLock) {
+                        known = hasKnownState;
+                    }
+                    if (!known && running.get()) {
+                        Log.i(TAG, "Lock state still unknown after connect; re-querying Aurora TV");
+                        LockIpc.sendQueryState(this);
+                    }
+                }, INITIAL_STATE_RETRY_DELAY_MS, TimeUnit.MILLISECONDS);
+            } catch (RuntimeException ignored) {
+            }
+        }
+    }
+
+    private void publishBootstrapAndQueryState(BridgeConfig cfg) {
+        ScheduledExecutorService exec = ioExecutor;
+        if (exec == null || exec.isShutdown()) {
+            return;
+        }
+        exec.execute(() -> {
             MqttClient client = activeClient;
             if (client == null || !client.isConnected()) {
                 return;
@@ -372,7 +518,14 @@ public final class BridgeService extends Service {
         });
     }
 
-    private void onMqttMessage(BridgeConfig cfg, String topic, String payload) {
+    private void onMqttMessage(BridgeConfig cfg, String topic, String payload, boolean retain) {
+        if (BridgeConfig.HA_STATUS_TOPIC.equals(topic)) {
+            if (!retain && BridgeConfig.isHaStatusOnline(payload)) {
+                Log.i(TAG, "Home Assistant birth message received; republishing discovery and lock state");
+                publishBootstrapAndQueryState(cfg);
+            }
+            return;
+        }
         if (!cfg.commandTopic().equals(topic)) {
             return;
         }
@@ -389,7 +542,7 @@ public final class BridgeService extends Service {
     }
 
     private void publishCurrentStateAsync(boolean force) {
-        ExecutorService exec = ioExecutor;
+        ScheduledExecutorService exec = ioExecutor;
         if (exec == null || exec.isShutdown()) {
             return;
         }
@@ -429,6 +582,21 @@ public final class BridgeService extends Service {
         }
     }
 
+    private void probeOrReconnect(String reason) {
+        if (!running.get()) {
+            return;
+        }
+        MqttClient client = activeClient;
+        if (client != null && client.isConnected()) {
+            Log.i(TAG, reason + "; probing active MQTT connection");
+            client.pingNow();
+        } else {
+            Log.i(TAG, reason + "; triggering immediate MQTT reconnect");
+            networkWakePending.set(true);
+            wakeWorker();
+        }
+    }
+
     private void registerDynamicLockStateReceiver() {
         if (dynamicReceiverRegistered) {
             return;
@@ -456,14 +624,48 @@ public final class BridgeService extends Service {
                     null,
                     Context.RECEIVER_EXPORTED);
         } else {
-            registerReceiverPreTiramisu(dynamicLockStateReceiver, filter);
+            registerReceiverPreTiramisu(dynamicLockStateReceiver, filter, LockIpc.PERMISSION_LOCK_CONTROL);
         }
         dynamicReceiverRegistered = true;
     }
 
+    private void registerPowerWakeReceiver() {
+        if (powerReceiverRegistered) {
+            return;
+        }
+        powerWakeReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null || intent.getAction() == null) {
+                    return;
+                }
+                String action = intent.getAction();
+                if (Intent.ACTION_SCREEN_ON.equals(action)
+                        || Intent.ACTION_DREAMING_STOPPED.equals(action)
+                        || PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED.equals(action)) {
+                    probeOrReconnect("Power/wake event (" + action + ")");
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_SCREEN_ON);
+        filter.addAction(Intent.ACTION_DREAMING_STOPPED);
+        filter.addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(powerWakeReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiverPreTiramisu(powerWakeReceiver, filter, null);
+        }
+        powerReceiverRegistered = true;
+    }
+
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
-    private void registerReceiverPreTiramisu(BroadcastReceiver receiver, IntentFilter filter) {
-        registerReceiver(receiver, filter, LockIpc.PERMISSION_LOCK_CONTROL, null);
+    private void registerReceiverPreTiramisu(BroadcastReceiver receiver, IntentFilter filter, String permission) {
+        if (permission != null) {
+            registerReceiver(receiver, filter, permission, null);
+        } else {
+            registerReceiver(receiver, filter);
+        }
     }
 
     private void unregisterDynamicLockStateReceiver() {
@@ -477,6 +679,17 @@ public final class BridgeService extends Service {
         }
     }
 
+    private void unregisterPowerWakeReceiver() {
+        if (powerReceiverRegistered && powerWakeReceiver != null) {
+            try {
+                unregisterReceiver(powerWakeReceiver);
+            } catch (IllegalArgumentException ignored) {
+            }
+            powerReceiverRegistered = false;
+            powerWakeReceiver = null;
+        }
+    }
+
     private void registerNetworkCallback() {
         connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
         if (connectivityManager == null) {
@@ -485,15 +698,33 @@ public final class BridgeService extends Service {
         networkCallback = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onAvailable(Network network) {
+                lastWorkingHost = "";
                 if (running.get() && (activeClient == null || !activeClient.isConnected())) {
                     Log.i(TAG, "Network available; triggering immediate MQTT reconnect");
                     networkWakePending.set(true);
                     wakeWorker();
                 }
             }
+
+            @Override
+            public void onLost(Network network) {
+                probeOrReconnect("Network lost");
+            }
+
+            @Override
+            public void onLinkPropertiesChanged(Network network, LinkProperties linkProperties) {
+                if (running.get() && (activeClient == null || !activeClient.isConnected())) {
+                    networkWakePending.set(true);
+                    wakeWorker();
+                }
+            }
         };
         try {
-            connectivityManager.registerNetworkCallback(new NetworkRequest.Builder().build(), networkCallback);
+            // Remove NOT_VPN so both Wi-Fi/Ethernet and Tailscale VPN transitions trigger callbacks.
+            NetworkRequest request = new NetworkRequest.Builder()
+                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                    .build();
+            connectivityManager.registerNetworkCallback(request, networkCallback);
         } catch (RuntimeException e) {
             Log.w(TAG, "Failed to register network callback", e);
             networkCallback = null;
@@ -555,11 +786,16 @@ public final class BridgeService extends Service {
     }
 
     private String statusNotificationText() {
+        String host = activeHost;
         if ("connected".equals(connectionStatus)) {
-            return getString(R.string.notification_connected);
+            return host.isEmpty()
+                    ? getString(R.string.notification_connected)
+                    : getString(R.string.notification_connected_host, host);
         }
         if ("connecting".equals(connectionStatus)) {
-            return getString(R.string.notification_connecting);
+            return host.isEmpty()
+                    ? getString(R.string.notification_connecting)
+                    : getString(R.string.notification_connecting_host, host);
         }
         return getString(R.string.notification_disconnected);
     }

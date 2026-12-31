@@ -7,16 +7,23 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
- * Configuration storage, MQTT topic helpers, command parser, and Home Assistant discovery payload.
+ * Configuration storage, multi-host failover list, MQTT topic helpers, command parser,
+ * and Home Assistant discovery payload.
  */
 final class BridgeConfig {
 
     static final String PREFS_NAME = "aurora_tv_bridge_config";
 
     static final String KEY_BROKER_HOST = "broker_host";
+    static final String KEY_BROKER_HOSTS = "broker_hosts";
     static final String KEY_BROKER_PORT = "broker_port";
     static final String KEY_USERNAME = "username";
     static final String KEY_PASSWORD = "password";
@@ -27,6 +34,8 @@ final class BridgeConfig {
     static final String DEFAULT_TOPIC_PREFIX = "aurora-tv";
     static final String DEFAULT_CLIENT_ID = "aurora-tv-bridge";
     static final String DISCOVERY_TOPIC = "homeassistant/lock/aurora_tv/config";
+    static final String HA_STATUS_TOPIC = "homeassistant/status";
+    static final String HA_STATUS_ONLINE = "online";
 
     static final String PAYLOAD_LOCK = "LOCK";
     static final String PAYLOAD_UNLOCK = "UNLOCK";
@@ -40,7 +49,10 @@ final class BridgeConfig {
         UNLOCK
     }
 
+    /** Normalized comma-separated host list (or single host) persisted in SharedPreferences. */
     final String brokerHost;
+    /** Ordered, deduplicated list of configured broker hosts to try in priority order. */
+    final List<String> brokerHosts;
     final int brokerPort;
     final String username;
     final String password;
@@ -54,7 +66,8 @@ final class BridgeConfig {
             String password,
             String topicPrefix,
             boolean enabled) {
-        this.brokerHost = brokerHost == null ? "" : brokerHost.trim();
+        this.brokerHosts = parseBrokerHosts(brokerHost);
+        this.brokerHost = joinHosts(this.brokerHosts);
         this.brokerPort = normalizePort(brokerPort);
         this.username = username == null ? "" : username;
         this.password = password == null ? "" : password;
@@ -63,11 +76,40 @@ final class BridgeConfig {
     }
 
     boolean isValid() {
-        return !brokerHost.isEmpty() && brokerPort >= 1 && brokerPort <= 65535;
+        return !brokerHosts.isEmpty() && brokerPort >= 1 && brokerPort <= 65535;
     }
 
     boolean isActive() {
         return enabled && isValid();
+    }
+
+    String primaryBrokerHost() {
+        return brokerHosts.isEmpty() ? "" : brokerHosts.get(0);
+    }
+
+    /**
+     * Builds the ordered, deduplicated list of broker hosts to attempt in a reconnect round.
+     * If {@code preferredHost} is set and belongs to the configured or discovered hosts, it is
+     * tried first so brief broker restarts reconnect immediately without waiting on dead entries.
+     */
+    List<String> candidateHosts(String preferredHost, String discoveredHost) {
+        List<String> base = new ArrayList<>(brokerHosts);
+        String cleanDiscovered = discoveredHost == null ? "" : discoveredHost.trim();
+        if (!cleanDiscovered.isEmpty() && !base.contains(cleanDiscovered)) {
+            base.add(cleanDiscovered);
+        }
+        String cleanPreferred = preferredHost == null ? "" : preferredHost.trim();
+        if (!cleanPreferred.isEmpty() && base.contains(cleanPreferred)) {
+            List<String> ordered = new ArrayList<>(base.size());
+            ordered.add(cleanPreferred);
+            for (String h : base) {
+                if (!cleanPreferred.equals(h)) {
+                    ordered.add(h);
+                }
+            }
+            return Collections.unmodifiableList(ordered);
+        }
+        return Collections.unmodifiableList(base);
     }
 
     String commandTopic() {
@@ -113,11 +155,40 @@ final class BridgeConfig {
     }
 
     String summary() {
-        return "host=" + (brokerHost.isEmpty() ? "<unset>" : brokerHost)
+        return "hosts=" + (brokerHost.isEmpty() ? "<unset>" : brokerHost)
                 + " port=" + brokerPort
                 + " prefix=" + topicPrefix
                 + " auth=" + (!username.isEmpty() ? "yes" : "no")
                 + " enabled=" + enabled;
+    }
+
+    static List<String> parseBrokerHosts(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        String[] parts = raw.split("[,;\\s]+");
+        Set<String> unique = new LinkedHashSet<>();
+        for (String part : parts) {
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty()) {
+                unique.add(trimmed);
+            }
+        }
+        return Collections.unmodifiableList(new ArrayList<>(unique));
+    }
+
+    private static String joinHosts(List<String> hosts) {
+        if (hosts.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < hosts.size(); i++) {
+            if (i > 0) {
+                sb.append(',');
+            }
+            sb.append(hosts.get(i));
+        }
+        return sb.toString();
     }
 
     static int normalizePort(int port) {
@@ -153,6 +224,10 @@ final class BridgeConfig {
             return Command.UNLOCK;
         }
         return null;
+    }
+
+    static boolean isHaStatusOnline(String payload) {
+        return payload != null && HA_STATUS_ONLINE.equalsIgnoreCase(payload.trim());
     }
 
     static String statePayload(boolean locked) {

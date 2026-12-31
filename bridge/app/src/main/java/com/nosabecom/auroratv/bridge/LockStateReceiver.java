@@ -6,8 +6,13 @@ import android.content.Intent;
 import android.util.Log;
 
 /**
- * Receives live lock state broadcasts from Aurora TV and forwards them to {@link BridgeService}.
- * Protected by the signature-level permission {@code com.nosabecom.auroratv.permission.LOCK_CONTROL}.
+ * Receives live lock state broadcasts and periodic self-heal heartbeats from Aurora TV and
+ * forwards them to {@link BridgeService}. Protected by the signature-level permission
+ * {@code com.nosabecom.auroratv.permission.LOCK_CONTROL}.
+ *
+ * Because Aurora TV targets this manifest receiver explicitly with
+ * {@link Intent#FLAG_INCLUDE_STOPPED_PACKAGES}, receiving a broadcast also resurrects the bridge
+ * and re-arms its persisted {@link BridgeWatchdogJobService} after an LMKD kill or Force Stop.
  */
 public final class LockStateReceiver extends BroadcastReceiver {
 
@@ -25,13 +30,22 @@ public final class LockStateReceiver extends BroadcastReceiver {
         boolean locked = intent.getBooleanExtra(LockIpc.EXTRA_LOCKED, false);
         boolean hasPin = intent.getBooleanExtra(LockIpc.EXTRA_HAS_PIN, false);
 
+        BridgeConfig config = BridgeConfig.load(context);
+        if (config.isActive()) {
+            BridgeWatchdogJobService.ensureScheduled(context);
+        }
+
         BridgeService instance = BridgeService.getActiveInstance();
         if (instance != null) {
             instance.handleLockStateChanged(locked, hasPin);
+            if (config.isActive()) {
+                instance.ensureConnectedSoon();
+            }
             return;
         }
 
-        if (BridgeConfig.load(context).isActive()) {
+        if (config.isActive()) {
+            Log.i(TAG, "Resurrecting BridgeService from Aurora TV lock state broadcast");
             BridgeService.startWithLockState(context, locked, hasPin);
         }
     }
