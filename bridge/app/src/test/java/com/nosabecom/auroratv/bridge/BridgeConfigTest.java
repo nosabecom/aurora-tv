@@ -107,20 +107,20 @@ public class BridgeConfigTest {
 
         assertEquals(
                 Arrays.asList("192.168.1.50", "100.64.0.10", "broker.lan"),
-                cfg.candidateHosts("", ""));
+                cfg.candidateHosts(""));
 
         assertEquals(
-                Arrays.asList("100.64.0.10", "192.168.1.50", "broker.lan", "192.168.1.99"),
-                cfg.candidateHosts("100.64.0.10", "192.168.1.99"));
+                Arrays.asList("100.64.0.10", "192.168.1.50", "broker.lan"),
+                cfg.candidateHosts("100.64.0.10"));
 
-        assertEquals(
-                Arrays.asList("192.168.1.99", "192.168.1.50", "100.64.0.10", "broker.lan"),
-                cfg.candidateHosts("192.168.1.99", "192.168.1.99"));
-
-        // Unknown preferred host is ignored.
+        // Unknown / unconfigured hosts are never added or prioritized.
         assertEquals(
                 Arrays.asList("192.168.1.50", "100.64.0.10", "broker.lan"),
-                cfg.candidateHosts("10.0.0.1", ""));
+                cfg.candidateHosts("10.0.0.1"));
+
+        assertEquals(
+                Arrays.asList("192.168.1.50", "100.64.0.10", "broker.lan"),
+                cfg.candidateHosts(null));
 
         assertEquals(Collections.emptyList(), BridgeConfig.parseBrokerHosts(" , ;  "));
     }
@@ -132,5 +132,42 @@ public class BridgeConfigTest {
         assertFalse(BridgeConfig.isHaStatusOnline("offline"));
         assertFalse(BridgeConfig.isHaStatusOnline(""));
         assertFalse(BridgeConfig.isHaStatusOnline(null));
+    }
+
+    @Test
+    public void classifyIncomingMessageRejectsRetainedCommandsAndHandlesLiveMessages() {
+        BridgeConfig cfg = new BridgeConfig("192.168.1.50", 1883, "u", "p", "aurora-tv", true);
+
+        // Retained commands on commandTopic must always be ignored so reconnects never replay stale actions.
+        assertEquals(
+                BridgeService.IncomingAction.NONE,
+                BridgeService.classifyIncomingMessage(cfg, cfg.commandTopic(), "LOCK", true));
+        assertEquals(
+                BridgeService.IncomingAction.NONE,
+                BridgeService.classifyIncomingMessage(cfg, cfg.commandTopic(), "UNLOCK", true));
+
+        // Live (non-retained) commands are executed normally.
+        assertEquals(
+                BridgeService.IncomingAction.LOCK,
+                BridgeService.classifyIncomingMessage(cfg, cfg.commandTopic(), "LOCK", false));
+        assertEquals(
+                BridgeService.IncomingAction.UNLOCK,
+                BridgeService.classifyIncomingMessage(cfg, cfg.commandTopic(), " unlock ", false));
+        assertEquals(
+                BridgeService.IncomingAction.NONE,
+                BridgeService.classifyIncomingMessage(cfg, cfg.commandTopic(), "TOGGLE", false));
+
+        // Home Assistant birth message requires non-retained "online".
+        assertEquals(
+                BridgeService.IncomingAction.NONE,
+                BridgeService.classifyIncomingMessage(cfg, BridgeConfig.HA_STATUS_TOPIC, "online", true));
+        assertEquals(
+                BridgeService.IncomingAction.HA_BIRTH,
+                BridgeService.classifyIncomingMessage(cfg, BridgeConfig.HA_STATUS_TOPIC, "online", false));
+
+        // Unrelated topic is ignored.
+        assertEquals(
+                BridgeService.IncomingAction.NONE,
+                BridgeService.classifyIncomingMessage(cfg, "other/lock/set", "UNLOCK", false));
     }
 }

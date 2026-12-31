@@ -22,7 +22,7 @@ Release APK output: `bridge/app/build/outputs/apk/release/app-release.apk`.
 
 ### Configure and start
 
-`broker_host` (or `broker_hosts`) accepts a single host or a comma-separated failover list in priority order (for example, LAN IP first, Tailscale IP fallback). If all configured hosts fail in a round, the bridge automatically probes LAN mDNS (`_home-assistant._tcp.`) to recover a changed DHCP address.
+`broker_host` (or `broker_hosts`) accepts a single host or a comma-separated failover list in priority order (for example, a static LAN IP / DHCP reservation first, with a Tailscale IP or MagicDNS hostname as fallback). The bridge only connects to explicitly configured hosts and never performs automatic LAN mDNS discovery.
 
 ```bash
 adb shell am broadcast \
@@ -57,4 +57,4 @@ adb shell am broadcast \
 - Discovery (retained): `homeassistant/lock/aurora_tv/config`
 - Availability / LWT (retained): `aurora-tv/availability` → `online` / `offline`
 - State (retained): `aurora-tv/lock/state` → `LOCKED` / `UNLOCKED`
-- Command (subscribed, QoS 0/1): `aurora-tv/lock/set` → `LOCK` / `UNLOCK`
+- Command (subscribed, QoS 0/1, non-retained only): `aurora-tv/lock/set` → `LOCK` / `UNLOCK` (retained commands are ignored on reconnect)

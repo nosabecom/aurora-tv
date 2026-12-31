@@ -341,4 +341,181 @@ public class MqttClientLoopbackTest {
             assertTrue(sawDisconnectOnly.get());
         }
     }
+
+    @Test
+    public void retainedCommandsBeforeAndAfterSubAckAreRejectedWhileLiveCommandsRun() throws Exception {
+        BridgeConfig cfg = new BridgeConfig("127.0.0.1", 1883, "u", "p", "aurora-tv", true);
+
+        CountDownLatch liveUnlockProcessed = new CountDownLatch(1);
+        CountDownLatch serverDone = new CountDownLatch(1);
+        AtomicReference<Throwable> serverError = new AtomicReference<>();
+        AtomicReference<MqttClient> clientRef = new AtomicReference<>();
+        List<Integer> pubAcks = new CopyOnWriteArrayList<>();
+        List<String> deliveredMessages = new CopyOnWriteArrayList<>();
+        List<BridgeService.IncomingAction> executedActions = new CopyOnWriteArrayList<>();
+
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            server.setSoTimeout(5_000);
+            int port = server.getLocalPort();
+
+            Thread brokerThread = new Thread(() -> {
+                try (Socket s = server.accept()) {
+                    s.setSoTimeout(5_000);
+                    InputStream in = s.getInputStream();
+                    OutputStream out = s.getOutputStream();
+
+                    // 1. CONNECT -> CONNACK
+                    MqttPacket.RawPacket connectPkt = MqttPacket.readPacket(in);
+                    assertEquals(MqttPacket.TYPE_CONNECT, connectPkt.type);
+                    out.write(new byte[] {(byte) 0x20, 0x02, 0x00, 0x00});
+                    out.flush();
+
+                    // 2. SUBSCRIBE
+                    MqttPacket.RawPacket subPkt = MqttPacket.readPacket(in);
+                    assertEquals(MqttPacket.TYPE_SUBSCRIBE, subPkt.type);
+                    int subId = MqttPacket.readUint16(subPkt.body, 0);
+
+                    // 3. Pre-SUBACK retained commands (buffered into MqttClient.earlyPublishes)
+                    out.write(MqttPacket.encodePublish(
+                            cfg.commandTopic(),
+                            "UNLOCK".getBytes(StandardCharsets.UTF_8),
+                            1,
+                            true,
+                            11));
+                    out.write(MqttPacket.encodePublish(
+                            cfg.commandTopic(),
+                            "LOCK".getBytes(StandardCharsets.UTF_8),
+                            0,
+                            true,
+                            0));
+                    out.write(new byte[] {
+                            (byte) 0x90, 0x04,
+                            (byte) ((subId >> 8) & 0xFF), (byte) (subId & 0xFF),
+                            0x01, 0x01
+                    });
+                    out.flush();
+
+                    // Client must still PUBACK QoS 1 pre-SUBACK retained publish
+                    MqttPacket.RawPacket ack11 = MqttPacket.readPacket(in);
+                    assertEquals(MqttPacket.TYPE_PUBACK, ack11.type);
+                    pubAcks.add(MqttPacket.readUint16(ack11.body, 0));
+
+                    // 4. Post-SUBACK retained commands (normal read loop)
+                    out.write(MqttPacket.encodePublish(
+                            cfg.commandTopic(),
+                            "UNLOCK".getBytes(StandardCharsets.UTF_8),
+                            1,
+                            true,
+                            12));
+                    out.write(MqttPacket.encodePublish(
+                            cfg.commandTopic(),
+                            "LOCK".getBytes(StandardCharsets.UTF_8),
+                            0,
+                            true,
+                            0));
+                    // 5. Post-SUBACK live (non-retained) commands
+                    out.write(MqttPacket.encodePublish(
+                            cfg.commandTopic(),
+                            "LOCK".getBytes(StandardCharsets.UTF_8),
+                            1,
+                            false,
+                            13));
+                    out.write(MqttPacket.encodePublish(
+                            cfg.commandTopic(),
+                            "UNLOCK".getBytes(StandardCharsets.UTF_8),
+                            0,
+                            false,
+                            0));
+                    out.flush();
+
+                    // Expect PUBACK(12) and PUBACK(13)
+                    for (int i = 0; i < 2; i++) {
+                        MqttPacket.RawPacket ack = MqttPacket.readPacket(in);
+                        assertEquals(MqttPacket.TYPE_PUBACK, ack.type);
+                        pubAcks.add(MqttPacket.readUint16(ack.body, 0));
+                    }
+
+                    // 6. Expect clean DISCONNECT on reload shutdown
+                    MqttPacket.RawPacket disc = MqttPacket.readPacket(in);
+                    assertEquals(MqttPacket.TYPE_DISCONNECT, disc.type);
+                } catch (Throwable t) {
+                    serverError.set(t);
+                } finally {
+                    serverDone.countDown();
+                }
+            }, "mock-mqtt-broker-retained-cmd");
+            brokerThread.start();
+
+            MqttClient.Options opts = new MqttClient.Options(
+                    "127.0.0.1",
+                    port,
+                    BridgeConfig.DEFAULT_CLIENT_ID,
+                    cfg.username,
+                    cfg.password,
+                    cfg.availabilityTopic(),
+                    BridgeConfig.AVAILABILITY_OFFLINE,
+                    60,
+                    3_000,
+                    Arrays.asList(cfg.commandTopic(), BridgeConfig.HA_STATUS_TOPIC));
+
+            MqttClient client = new MqttClient(opts, new MqttClient.Listener() {
+                @Override
+                public void onConnected() {
+                }
+
+                @Override
+                public void onMessage(String topic, String payload) {
+                    onMessage(topic, payload, false);
+                }
+
+                @Override
+                public void onMessage(String topic, String payload, boolean retain) {
+                    deliveredMessages.add(topic + ":" + payload + ":" + retain);
+                    BridgeService.IncomingAction action =
+                            BridgeService.classifyIncomingMessage(cfg, topic, payload, retain);
+                    if (action != BridgeService.IncomingAction.NONE) {
+                        executedActions.add(action);
+                    }
+                    if (!retain && "UNLOCK".equals(payload)) {
+                        liveUnlockProcessed.countDown();
+                    }
+                }
+
+                @Override
+                public void onDisconnected(Throwable cause) {
+                }
+            });
+            clientRef.set(client);
+
+            Thread clientThread = new Thread(() -> {
+                try {
+                    client.connectAndRun();
+                } catch (IOException e) {
+                    serverError.compareAndSet(null, e);
+                }
+            }, "test-mqtt-client-retained-cmd");
+            clientThread.start();
+
+            assertTrue("Client did not process final live UNLOCK", liveUnlockProcessed.await(5, TimeUnit.SECONDS));
+            client.disconnectForReload();
+            assertTrue("Mock broker did not finish", serverDone.await(5, TimeUnit.SECONDS));
+            clientThread.join(3_000);
+            brokerThread.join(3_000);
+
+            assertNull("Unexpected error: " + serverError.get(), serverError.get());
+            assertEquals(Arrays.asList(11, 12, 13), pubAcks);
+            assertEquals(
+                    Arrays.asList(
+                            "aurora-tv/lock/set:UNLOCK:true",
+                            "aurora-tv/lock/set:LOCK:true",
+                            "aurora-tv/lock/set:UNLOCK:true",
+                            "aurora-tv/lock/set:LOCK:true",
+                            "aurora-tv/lock/set:LOCK:false",
+                            "aurora-tv/lock/set:UNLOCK:false"),
+                    deliveredMessages);
+            assertEquals(
+                    Arrays.asList(BridgeService.IncomingAction.LOCK, BridgeService.IncomingAction.UNLOCK),
+                    executedActions);
+        }
+    }
 }

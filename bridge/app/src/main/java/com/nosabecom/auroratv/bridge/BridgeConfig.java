@@ -88,28 +88,23 @@ final class BridgeConfig {
     }
 
     /**
-     * Builds the ordered, deduplicated list of broker hosts to attempt in a reconnect round.
-     * If {@code preferredHost} is set and belongs to the configured or discovered hosts, it is
-     * tried first so brief broker restarts reconnect immediately without waiting on dead entries.
+     * Builds the ordered, deduplicated list of configured broker hosts to attempt in a reconnect round.
+     * If {@code preferredHost} is set and belongs to the configured hosts, it is tried first so brief
+     * broker restarts reconnect immediately without waiting on dead entries.
      */
-    List<String> candidateHosts(String preferredHost, String discoveredHost) {
-        List<String> base = new ArrayList<>(brokerHosts);
-        String cleanDiscovered = discoveredHost == null ? "" : discoveredHost.trim();
-        if (!cleanDiscovered.isEmpty() && !base.contains(cleanDiscovered)) {
-            base.add(cleanDiscovered);
-        }
+    List<String> candidateHosts(String preferredHost) {
         String cleanPreferred = preferredHost == null ? "" : preferredHost.trim();
-        if (!cleanPreferred.isEmpty() && base.contains(cleanPreferred)) {
-            List<String> ordered = new ArrayList<>(base.size());
+        if (!cleanPreferred.isEmpty() && brokerHosts.contains(cleanPreferred)) {
+            List<String> ordered = new ArrayList<>(brokerHosts.size());
             ordered.add(cleanPreferred);
-            for (String h : base) {
+            for (String h : brokerHosts) {
                 if (!cleanPreferred.equals(h)) {
                     ordered.add(h);
                 }
             }
             return Collections.unmodifiableList(ordered);
         }
-        return Collections.unmodifiableList(base);
+        return brokerHosts;
     }
 
     String commandTopic() {

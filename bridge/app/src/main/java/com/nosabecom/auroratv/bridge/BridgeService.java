@@ -31,8 +31,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Resilient foreground service maintaining a persistent outbound MQTT 3.1.1 connection
- * with multi-host failover (LAN + Tailscale + mDNS discovery fallback), VPN-aware network
- * monitoring, wake/doze probing, Home Assistant birth republishing, and JobScheduler watchdog.
+ * with explicitly configured multi-host failover (e.g., static LAN IP / DHCP reservation
+ * and Tailscale IP / MagicDNS), VPN-aware network monitoring, wake/doze probing,
+ * Home Assistant birth republishing, and JobScheduler watchdog.
  */
 public final class BridgeService extends Service {
 
@@ -40,8 +41,14 @@ public final class BridgeService extends Service {
 
     private static final String CHANNEL_ID = "aurora_tv_bridge";
     private static final int NOTIFICATION_ID = 4101;
-    private static final long NSD_DISCOVERY_TIMEOUT_MS = 2_500L;
     private static final long INITIAL_STATE_RETRY_DELAY_MS = 5_000L;
+
+    enum IncomingAction {
+        NONE,
+        HA_BIRTH,
+        LOCK,
+        UNLOCK
+    }
 
     static final String ACTION_START_OR_RELOAD = "com.nosabecom.auroratv.bridge.internal.START_OR_RELOAD";
     static final String ACTION_STOP_SERVICE = "com.nosabecom.auroratv.bridge.internal.STOP";
@@ -69,7 +76,6 @@ public final class BridgeService extends Service {
     private volatile MqttClient activeClient;
     private volatile String activeHost = "";
     private volatile String lastWorkingHost = "";
-    private volatile String discoveredLanHost = "";
     private volatile String connectionStatus = "stopped";
 
     private boolean hasKnownState;
@@ -175,7 +181,6 @@ public final class BridgeService extends Service {
         } else if (ACTION_START_OR_RELOAD.equals(action)) {
             reloadRequested.set(true);
             lastWorkingHost = "";
-            discoveredLanHost = "";
             MqttClient client = activeClient;
             if (client != null && ioExecutor != null && !ioExecutor.isShutdown()) {
                 ioExecutor.execute(client::disconnectForReload);
@@ -338,7 +343,7 @@ public final class BridgeService extends Service {
             reloadRequested.set(false);
             networkWakePending.set(false);
 
-            List<String> candidates = new ArrayList<>(cfg.candidateHosts(lastWorkingHost, discoveredLanHost));
+            List<String> candidates = new ArrayList<>(cfg.candidateHosts(lastWorkingHost));
             boolean roundConnected = false;
 
             for (String host : candidates) {
@@ -348,18 +353,6 @@ public final class BridgeService extends Service {
                 if (attemptHostConnection(cfg, host)) {
                     roundConnected = true;
                     break;
-                }
-            }
-
-            if (!roundConnected && running.get() && !reloadRequested.get()) {
-                String found = LanBrokerDiscovery.discoverHomeAssistantHost(this, NSD_DISCOVERY_TIMEOUT_MS);
-                if (found != null && !found.isEmpty()) {
-                    discoveredLanHost = found;
-                    if (!candidates.contains(found) && running.get() && !reloadRequested.get()) {
-                        if (attemptHostConnection(cfg, found)) {
-                            roundConnected = true;
-                        }
-                    }
                 }
             }
 
@@ -518,26 +511,45 @@ public final class BridgeService extends Service {
         });
     }
 
-    private void onMqttMessage(BridgeConfig cfg, String topic, String payload, boolean retain) {
+    static IncomingAction classifyIncomingMessage(
+            BridgeConfig cfg, String topic, String payload, boolean retain) {
         if (BridgeConfig.HA_STATUS_TOPIC.equals(topic)) {
             if (!retain && BridgeConfig.isHaStatusOnline(payload)) {
-                Log.i(TAG, "Home Assistant birth message received; republishing discovery and lock state");
-                publishBootstrapAndQueryState(cfg);
+                return IncomingAction.HA_BIRTH;
             }
-            return;
+            return IncomingAction.NONE;
         }
         if (!cfg.commandTopic().equals(topic)) {
-            return;
+            return IncomingAction.NONE;
+        }
+        if (retain) {
+            Log.w(TAG, "Ignoring retained command on " + topic + ": " + payload);
+            return IncomingAction.NONE;
         }
         BridgeConfig.Command cmd = BridgeConfig.parseCommand(payload);
         if (cmd == null) {
             Log.w(TAG, "Ignoring unrecognized command on " + topic + ": " + payload);
-            return;
+            return IncomingAction.NONE;
         }
-        if (cmd == BridgeConfig.Command.LOCK) {
-            LockIpc.sendLock(this);
-        } else {
-            LockIpc.sendUnlock(this);
+        return cmd == BridgeConfig.Command.LOCK ? IncomingAction.LOCK : IncomingAction.UNLOCK;
+    }
+
+    private void onMqttMessage(BridgeConfig cfg, String topic, String payload, boolean retain) {
+        IncomingAction action = classifyIncomingMessage(cfg, topic, payload, retain);
+        switch (action) {
+            case HA_BIRTH:
+                Log.i(TAG, "Home Assistant birth message received; republishing discovery and lock state");
+                publishBootstrapAndQueryState(cfg);
+                break;
+            case LOCK:
+                LockIpc.sendLock(this);
+                break;
+            case UNLOCK:
+                LockIpc.sendUnlock(this);
+                break;
+            case NONE:
+            default:
+                break;
         }
     }
 
