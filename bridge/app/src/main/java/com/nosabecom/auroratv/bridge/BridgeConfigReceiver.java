@@ -34,46 +34,23 @@ public final class BridgeConfigReceiver extends BroadcastReceiver {
 
     private static void handleConfigure(Context context, Intent intent) {
         BridgeConfig existing = BridgeConfig.load(context);
-        boolean hasHostExtra = intent.hasExtra(BridgeConfig.KEY_BROKER_HOSTS)
-                || intent.hasExtra(BridgeConfig.KEY_BROKER_HOST);
-        BridgeConfig updated;
-        if (hasHostExtra) {
-            String host = intent.hasExtra(BridgeConfig.KEY_BROKER_HOSTS)
-                    ? intent.getStringExtra(BridgeConfig.KEY_BROKER_HOSTS)
-                    : intent.getStringExtra(BridgeConfig.KEY_BROKER_HOST);
-            int port = intent.hasExtra(BridgeConfig.KEY_BROKER_PORT)
-                    ? intent.getIntExtra(BridgeConfig.KEY_BROKER_PORT, BridgeConfig.DEFAULT_PORT)
-                    : BridgeConfig.DEFAULT_PORT;
-            String username = intent.hasExtra(BridgeConfig.KEY_USERNAME)
-                    ? intent.getStringExtra(BridgeConfig.KEY_USERNAME)
-                    : "";
-            String password = intent.hasExtra(BridgeConfig.KEY_PASSWORD)
-                    ? intent.getStringExtra(BridgeConfig.KEY_PASSWORD)
-                    : "";
-            String prefix = intent.hasExtra(BridgeConfig.KEY_TOPIC_PREFIX)
-                    ? intent.getStringExtra(BridgeConfig.KEY_TOPIC_PREFIX)
-                    : BridgeConfig.DEFAULT_TOPIC_PREFIX;
-            boolean enabled = !intent.hasExtra(BridgeConfig.KEY_ENABLED)
-                    || intent.getBooleanExtra(BridgeConfig.KEY_ENABLED, true);
-            updated = new BridgeConfig(host, port, username, password, prefix, enabled);
-        } else {
-            int port = intent.hasExtra(BridgeConfig.KEY_BROKER_PORT)
-                    ? intent.getIntExtra(BridgeConfig.KEY_BROKER_PORT, existing.brokerPort)
-                    : existing.brokerPort;
-            String username = intent.hasExtra(BridgeConfig.KEY_USERNAME)
-                    ? intent.getStringExtra(BridgeConfig.KEY_USERNAME)
-                    : existing.username;
-            String password = intent.hasExtra(BridgeConfig.KEY_PASSWORD)
-                    ? intent.getStringExtra(BridgeConfig.KEY_PASSWORD)
-                    : existing.password;
-            String prefix = intent.hasExtra(BridgeConfig.KEY_TOPIC_PREFIX)
-                    ? intent.getStringExtra(BridgeConfig.KEY_TOPIC_PREFIX)
-                    : existing.topicPrefix;
-            boolean enabled = intent.hasExtra(BridgeConfig.KEY_ENABLED)
-                    ? intent.getBooleanExtra(BridgeConfig.KEY_ENABLED, existing.enabled)
-                    : existing.enabled;
-            updated = new BridgeConfig(existing.brokerHost, port, username, password, prefix, enabled);
+        String hosts = stringExtra(intent, BridgeConfig.KEY_BROKER_HOSTS);
+        if (hosts == null) {
+            hosts = stringExtra(intent, BridgeConfig.KEY_BROKER_HOST);
         }
+        Integer port = intent.hasExtra(BridgeConfig.KEY_BROKER_PORT)
+                ? intent.getIntExtra(BridgeConfig.KEY_BROKER_PORT, existing.brokerPort)
+                : null;
+        Boolean enabled = intent.hasExtra(BridgeConfig.KEY_ENABLED)
+                ? intent.getBooleanExtra(BridgeConfig.KEY_ENABLED, existing.enabled)
+                : null;
+        BridgeConfig updated = existing.withUpdates(
+                hosts,
+                port,
+                stringExtra(intent, BridgeConfig.KEY_USERNAME),
+                stringExtra(intent, BridgeConfig.KEY_PASSWORD),
+                stringExtra(intent, BridgeConfig.KEY_TOPIC_PREFIX),
+                enabled);
 
         BridgeConfig.save(context, updated);
         Log.i(TAG, "Updated bridge configuration: " + updated.summary());
@@ -84,6 +61,15 @@ public final class BridgeConfigReceiver extends BroadcastReceiver {
         } else {
             BridgeService.requestStop(context);
         }
+    }
+
+    /** Null when the extra is omitted; an extra sent without a value ({@code --esn}) counts as empty. */
+    private static String stringExtra(Intent intent, String key) {
+        if (!intent.hasExtra(key)) {
+            return null;
+        }
+        String value = intent.getStringExtra(key);
+        return value == null ? "" : value;
     }
 
     private static void handleStatus(Context context) {

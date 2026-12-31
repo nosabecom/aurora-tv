@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -41,6 +42,10 @@ final class MqttClient {
             onMessage(topic, payload);
         }
 
+        /** The broker refused an optional topic; the connection carries on without it. */
+        default void onOptionalSubscriptionRejected(String topic) {
+        }
+
         void onDisconnected(Throwable cause);
     }
 
@@ -54,7 +59,10 @@ final class MqttClient {
         final String willPayload;
         final int keepAliveSeconds;
         final int connectTimeoutMs;
+        /** Every topic to subscribe to: the required ones first, then the optional ones. */
         final List<String> subscribeTopics;
+        /** How many leading entries of {@link #subscribeTopics} the broker must accept. */
+        final int requiredTopicCount;
 
         Options(
                 String host,
@@ -92,7 +100,33 @@ final class MqttClient {
                 String willPayload,
                 int keepAliveSeconds,
                 int connectTimeoutMs,
-                List<String> subscribeTopics) {
+                List<String> requiredTopics) {
+            this(
+                    host,
+                    port,
+                    clientId,
+                    username,
+                    password,
+                    willTopic,
+                    willPayload,
+                    keepAliveSeconds,
+                    connectTimeoutMs,
+                    requiredTopics,
+                    Collections.emptyList());
+        }
+
+        Options(
+                String host,
+                int port,
+                String clientId,
+                String username,
+                String password,
+                String willTopic,
+                String willPayload,
+                int keepAliveSeconds,
+                int connectTimeoutMs,
+                List<String> requiredTopics,
+                List<String> optionalTopics) {
             this.host = host;
             this.port = port;
             this.clientId = clientId;
@@ -102,15 +136,22 @@ final class MqttClient {
             this.willPayload = willPayload;
             this.keepAliveSeconds = keepAliveSeconds;
             this.connectTimeoutMs = connectTimeoutMs;
-            List<String> clean = new ArrayList<>();
-            if (subscribeTopics != null) {
-                for (String t : subscribeTopics) {
-                    if (t != null && !t.trim().isEmpty()) {
-                        clean.add(t.trim());
-                    }
+            List<String> topics = new ArrayList<>();
+            addCleanTopics(topics, requiredTopics);
+            this.requiredTopicCount = topics.size();
+            addCleanTopics(topics, optionalTopics);
+            this.subscribeTopics = Collections.unmodifiableList(topics);
+        }
+
+        private static void addCleanTopics(List<String> target, List<String> source) {
+            if (source == null) {
+                return;
+            }
+            for (String t : source) {
+                if (t != null && !t.trim().isEmpty()) {
+                    target.add(t.trim());
                 }
             }
-            this.subscribeTopics = Collections.unmodifiableList(clean);
         }
     }
 
@@ -213,10 +254,15 @@ final class MqttClient {
                 throw new IOException("MQTT broker returned incomplete SUBACK");
             }
             for (int i = 0; i < options.subscribeTopics.size(); i++) {
-                if (subAck.returnCodes[i] == MqttPacket.SUBACK_FAILURE) {
-                    closeSocketQuietly();
-                    throw new IOException("MQTT broker rejected SUBSCRIBE to " + options.subscribeTopics.get(i));
+                if (subAck.returnCodes[i] != MqttPacket.SUBACK_FAILURE) {
+                    continue;
                 }
+                String topic = options.subscribeTopics.get(i);
+                if (i < options.requiredTopicCount) {
+                    closeSocketQuietly();
+                    throw new IOException("MQTT broker rejected SUBSCRIBE to " + topic);
+                }
+                listener.onOptionalSubscriptionRejected(topic);
             }
         }
 
@@ -321,7 +367,8 @@ final class MqttClient {
     }
 
     /**
-     * Publishes the offline availability payload and sends MQTT DISCONNECT. Used for explicit stops.
+     * Publishes the offline availability payload and sends MQTT DISCONNECT. Used for explicit stops
+     * and for reloads that move to another broker or topic prefix.
      */
     void disconnectGracefully() {
         if (!closed.compareAndSet(false, true)) {
@@ -343,8 +390,24 @@ final class MqttClient {
     }
 
     /**
+     * Disconnects ahead of a reconnect with new settings. If those settings point at another broker
+     * or availability topic, nothing would ever correct the retained {@code online} left behind here,
+     * so it is replaced with the offline payload first.
+     */
+    void disconnectForReload(String nextHost, int nextPort, String nextWillTopic) {
+        boolean sameDestination = options.host.equals(nextHost)
+                && options.port == nextPort
+                && Objects.equals(options.willTopic, nextWillTopic);
+        if (sameDestination) {
+            disconnectForReload();
+        } else {
+            disconnectGracefully();
+        }
+    }
+
+    /**
      * Sends MQTT DISCONNECT without publishing an offline availability payload, so config reloads
-     * can seamlessly reconnect without flashing offline.
+     * can seamlessly reconnect without flashing offline. Only for reconnects to the same destination.
      */
     void disconnectForReload() {
         if (!closed.compareAndSet(false, true)) {

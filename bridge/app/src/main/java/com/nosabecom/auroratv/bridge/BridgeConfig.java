@@ -75,6 +75,27 @@ final class BridgeConfig {
         this.enabled = enabled;
     }
 
+    /**
+     * Returns a copy with the non-null values replaced; null keeps the stored value, and an empty
+     * username or password clears it. A first setup (no stored host) is enabled unless told otherwise.
+     */
+    BridgeConfig withUpdates(
+            String newHosts,
+            Integer newPort,
+            String newUsername,
+            String newPassword,
+            String newTopicPrefix,
+            Boolean newEnabled) {
+        boolean keptEnabled = enabled || (newHosts != null && !isValid());
+        return new BridgeConfig(
+                newHosts != null ? newHosts : brokerHost,
+                newPort != null ? newPort : brokerPort,
+                newUsername != null ? newUsername : username,
+                newPassword != null ? newPassword : password,
+                newTopicPrefix != null ? newTopicPrefix : topicPrefix,
+                newEnabled != null ? newEnabled : keptEnabled);
+    }
+
     boolean isValid() {
         return !brokerHosts.isEmpty() && brokerPort >= 1 && brokerPort <= 65535;
     }

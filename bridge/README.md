@@ -36,6 +36,17 @@ adb shell am broadcast \
   --ez enabled true
 ```
 
+`CONFIGURE` changes only the extras you send; everything else keeps its stored value. For example, this moves the bridge to another broker and keeps the port, login, topic prefix and enabled state:
+
+```bash
+adb shell am broadcast \
+  -n com.nosabecom.auroratv.bridge/.BridgeConfigReceiver \
+  -a com.nosabecom.auroratv.bridge.action.CONFIGURE \
+  --es broker_host "<new-host>"
+```
+
+To clear the stored login, send it without a value: `--esn username --esn password`.
+
 ### Check status (see `logcat -s AuroraBridgeConfig AuroraBridgeService`)
 
 ```bash
@@ -58,3 +69,4 @@ adb shell am broadcast \
 - Availability / LWT (retained): `aurora-tv/availability` → `online` / `offline`
 - State (retained): `aurora-tv/lock/state` → `LOCKED` / `UNLOCKED`
 - Command (subscribed, QoS 0/1, non-retained only): `aurora-tv/lock/set` → `LOCK` / `UNLOCK` (retained commands are ignored on reconnect)
+- Home Assistant birth (subscribed, optional): `homeassistant/status`. If the broker's ACL refuses it, the bridge logs a warning and lock control keeps working.

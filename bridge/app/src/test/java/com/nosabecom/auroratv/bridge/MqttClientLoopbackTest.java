@@ -11,6 +11,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -19,6 +20,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -517,5 +520,168 @@ public class MqttClientLoopbackTest {
                     Arrays.asList(BridgeService.IncomingAction.LOCK, BridgeService.IncomingAction.UNLOCK),
                     executedActions);
         }
+    }
+
+    private static final String AVAILABILITY_TOPIC = "aurora-tv/availability";
+
+    @Test
+    public void reloadToTheSameDestinationDoesNotPublishOffline() throws Exception {
+        assertEquals(Collections.singletonList("DISCONNECT"),
+                packetsSentOnReload("127.0.0.1", 0, AVAILABILITY_TOPIC));
+    }
+
+    @Test
+    public void reloadToAnotherHostPortOrPrefixPublishesOfflineToTheOldTopic() throws Exception {
+        List<String> offlineFirst = Arrays.asList(AVAILABILITY_TOPIC + "=offline retain=true", "DISCONNECT");
+        assertEquals(offlineFirst, packetsSentOnReload("other.example.test", 0, AVAILABILITY_TOPIC));
+        assertEquals(offlineFirst, packetsSentOnReload("127.0.0.1", 1, AVAILABILITY_TOPIC));
+        assertEquals(offlineFirst, packetsSentOnReload("127.0.0.1", 0, "bedroom-tv/availability"));
+    }
+
+    /** Connects, reloads towards the given destination, and returns what the old broker was sent. */
+    private static List<String> packetsSentOnReload(String nextHost, int portOffset, String nextWillTopic)
+            throws Exception {
+        List<String> sent = new CopyOnWriteArrayList<>();
+        CountDownLatch connected = new CountDownLatch(1);
+        runAgainstBroker(new int[] {0x01, 0x01}, connected, new CopyOnWriteArrayList<>(), in -> {
+            MqttPacket.RawPacket pkt;
+            do {
+                pkt = MqttPacket.readPacket(in);
+                if (pkt.type == MqttPacket.TYPE_PUBLISH) {
+                    MqttPacket.PublishMessage msg = MqttPacket.decodePublish(pkt);
+                    sent.add(msg.topic + "=" + msg.payloadAsUtf8() + " retain=" + msg.retain);
+                }
+            } while (pkt.type != MqttPacket.TYPE_DISCONNECT);
+            sent.add("DISCONNECT");
+        }, (client, port) -> {
+            assertTrue("Client did not connect", connected.await(5, TimeUnit.SECONDS));
+            client.disconnectForReload(nextHost, port + portOffset, nextWillTopic);
+        });
+        return sent;
+    }
+
+    @Test
+    public void rejectedOptionalTopicKeepsTheConnection() throws Exception {
+        CountDownLatch connected = new CountDownLatch(1);
+        List<String> rejected = new CopyOnWriteArrayList<>();
+        IOException failure = runAgainstBroker(new int[] {0x01, 0x80}, connected, rejected,
+                in -> assertEquals(MqttPacket.TYPE_DISCONNECT, MqttPacket.readPacket(in).type),
+                (client, port) -> {
+                    assertTrue("Client did not connect", connected.await(5, TimeUnit.SECONDS));
+                    assertTrue(client.isConnected());
+                    client.disconnectForReload();
+                });
+        assertNull(failure);
+        assertEquals(Collections.singletonList(BridgeConfig.HA_STATUS_TOPIC), rejected);
+    }
+
+    @Test
+    public void rejectedCommandTopicStillFailsTheConnection() throws Exception {
+        CountDownLatch connected = new CountDownLatch(1);
+        List<String> rejected = new CopyOnWriteArrayList<>();
+        IOException failure = runAgainstBroker(new int[] {0x80, 0x01}, connected, rejected,
+                in -> { }, (client, port) -> { });
+        assertNotNull(failure);
+        assertTrue(failure.getMessage(), failure.getMessage().contains("aurora-tv/lock/set"));
+        assertEquals(1L, connected.getCount());
+        assertTrue(rejected.isEmpty());
+    }
+
+    private interface BrokerStep {
+        void run(InputStream in) throws Exception;
+    }
+
+    private interface ClientStep {
+        void run(MqttClient client, int port) throws Exception;
+    }
+
+    /**
+     * Runs a client that requires the command topic and optionally wants the HA status topic against
+     * a one-connection broker answering SUBSCRIBE with {@code subAckCodes}. Returns the exception
+     * that ended {@code connectAndRun()}, or null.
+     */
+    private static IOException runAgainstBroker(
+            int[] subAckCodes,
+            CountDownLatch connected,
+            List<String> rejectedTopics,
+            BrokerStep afterSubAck,
+            ClientStep clientStep) throws Exception {
+        AtomicReference<Throwable> brokerError = new AtomicReference<>();
+        AtomicReference<IOException> clientFailure = new AtomicReference<>();
+        try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            server.setSoTimeout(5_000);
+            int port = server.getLocalPort();
+            Thread broker = new Thread(() -> {
+                try (Socket s = server.accept()) {
+                    s.setSoTimeout(5_000);
+                    InputStream in = s.getInputStream();
+                    OutputStream out = s.getOutputStream();
+                    assertEquals(MqttPacket.TYPE_CONNECT, MqttPacket.readPacket(in).type);
+                    out.write(new byte[] {(byte) 0x20, 0x02, 0x00, 0x00});
+                    out.flush();
+                    MqttPacket.RawPacket sub = MqttPacket.readPacket(in);
+                    assertEquals(MqttPacket.TYPE_SUBSCRIBE, sub.type);
+                    out.write(new byte[] {
+                            (byte) 0x90, 0x04, sub.body[0], sub.body[1],
+                            (byte) subAckCodes[0], (byte) subAckCodes[1]
+                    });
+                    out.flush();
+                    afterSubAck.run(in);
+                } catch (Throwable t) {
+                    brokerError.set(t);
+                }
+            }, "mock-mqtt-broker-step");
+            broker.start();
+
+            MqttClient client = new MqttClient(new MqttClient.Options(
+                    "127.0.0.1",
+                    port,
+                    BridgeConfig.DEFAULT_CLIENT_ID,
+                    "u",
+                    "p",
+                    AVAILABILITY_TOPIC,
+                    BridgeConfig.AVAILABILITY_OFFLINE,
+                    60,
+                    3_000,
+                    Collections.singletonList("aurora-tv/lock/set"),
+                    Collections.singletonList(BridgeConfig.HA_STATUS_TOPIC)), new MqttClient.Listener() {
+                @Override
+                public void onConnected() {
+                    connected.countDown();
+                }
+
+                @Override
+                public void onMessage(String topic, String payload) {
+                }
+
+                @Override
+                public void onOptionalSubscriptionRejected(String topic) {
+                    rejectedTopics.add(topic);
+                }
+
+                @Override
+                public void onDisconnected(Throwable cause) {
+                }
+            });
+            Thread runner = new Thread(() -> {
+                try {
+                    client.connectAndRun();
+                } catch (IOException e) {
+                    clientFailure.set(e);
+                }
+            }, "test-mqtt-client-step");
+            runner.start();
+            try {
+                clientStep.run(client, port);
+                broker.join(6_000);
+                runner.join(3_000);
+            } finally {
+                client.forceClose();
+            }
+            assertFalse("Mock broker did not finish", broker.isAlive());
+            assertFalse("Client did not finish", runner.isAlive());
+            assertNull("Unexpected broker error: " + brokerError.get(), brokerError.get());
+        }
+        return clientFailure.get();
     }
 }

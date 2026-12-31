@@ -22,7 +22,7 @@ import android.util.Log;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -183,7 +183,9 @@ public final class BridgeService extends Service {
             lastWorkingHost = "";
             MqttClient client = activeClient;
             if (client != null && ioExecutor != null && !ioExecutor.isShutdown()) {
-                ioExecutor.execute(client::disconnectForReload);
+                // The primary host is what the worker tries first after a reload.
+                ioExecutor.execute(() -> client.disconnectForReload(
+                        config.primaryBrokerHost(), config.brokerPort, config.availabilityTopic()));
             }
             wakeWorker();
         } else if (ACTION_STATUS_REFRESH.equals(action)) {
@@ -401,7 +403,6 @@ public final class BridgeService extends Service {
         updateNotification(getString(R.string.notification_connecting_host, host));
 
         AtomicBoolean connectedThisAttempt = new AtomicBoolean(false);
-        List<String> topics = Arrays.asList(cfg.commandTopic(), BridgeConfig.HA_STATUS_TOPIC);
         MqttClient.Options opts = new MqttClient.Options(
                 host,
                 cfg.brokerPort,
@@ -412,7 +413,8 @@ public final class BridgeService extends Service {
                 BridgeConfig.AVAILABILITY_OFFLINE,
                 MqttClient.DEFAULT_KEEP_ALIVE_SECONDS,
                 MqttClient.DEFAULT_CONNECT_TIMEOUT_MS,
-                topics);
+                Collections.singletonList(cfg.commandTopic()),
+                Collections.singletonList(BridgeConfig.HA_STATUS_TOPIC));
 
         MqttClient client = new MqttClient(opts, new MqttClient.Listener() {
             @Override
@@ -434,6 +436,12 @@ public final class BridgeService extends Service {
             @Override
             public void onMessage(String topic, String payload, boolean retain) {
                 onMqttMessage(cfg, topic, payload, retain);
+            }
+
+            @Override
+            public void onOptionalSubscriptionRejected(String topic) {
+                Log.w(TAG, "MQTT broker rejected optional subscription to " + topic
+                        + "; lock control still works, but Home Assistant restarts will not trigger a republish");
             }
 
             @Override
